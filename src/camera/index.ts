@@ -167,7 +167,7 @@ function buildPoses(d: CarDims, wide: boolean): { a: Pose[]; b: Pose[] } {
   if (wide) {
     a = [
       pose(30, 8, L * 1.2, cx, midY, cz, 34, 1, 0.2), // hero: 3/4 front
-      pose(90, 4, L * 1.34, cx, H * 0.42, cz - L * 0.13, 30, 1), // profile: whole car in frame, dolly start
+      pose(90, 4, L * 1.4, cx, H * 0.42, cz - L * 0.1, 30, 1), // profile: whole car in frame, dolly start
       pose(60, 5, d.wheelDia * 2.9, d.wheelX, d.wheelY, d.wheelZ, 28, 0.3), // wheel: low close-up
       pose(150, 20, L * 0.86, cx, H * 0.62, cz - L * 0.34, 32, 0.8, 0.3), // rear 3/4 down onto the deck and spoiler
       pose(200, 78, L * 2.0, cx, H * 0.5, cz, 36, 0.5), // top-down orbit
@@ -175,7 +175,7 @@ function buildPoses(d: CarDims, wide: boolean): { a: Pose[]; b: Pose[] } {
     ];
     b = [
       pose(36, 8, L * 1.14, cx, midY, cz, 34, 1, 0.2),
-      pose(90, 4, L * 1.34, cx, H * 0.42, cz - L * 0.01, 30, 1), // dolly end: tail just inside the frame edge
+      pose(90, 4, L * 1.4, cx, H * 0.42, cz - L * 0.01, 30, 1), // dolly end: tail just inside the frame edge
       pose(68, 5, d.wheelDia * 2.65, d.wheelX, d.wheelY, d.wheelZ, 28, 0.3),
       pose(158, 20, L * 0.8, cx, H * 0.62, cz - L * 0.34, 32, 0.8, 0.3),
       pose(230, 78, L * 2.0, cx, H * 0.5, cz, 36, 0.5),
