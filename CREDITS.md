@@ -22,6 +22,26 @@ Changes made: this site uses a modified version of the model.
 The vehicle design is the property of its manufacturer. This is an independent, unofficial project and is not
 affiliated with or endorsed by Porsche AG.
 
+## Sound
+
+Engine sounds (idle, rev and ignition) are cut from
+"[WWS VolkswagenBeetle engine](https://commons.wikimedia.org/wiki/File:WWS_VolkswagenBeetle8211engine.ogg)"
+by Work With Sounds / Technical Museum of Slovenia, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is a recording of an air-cooled Volkswagen Beetle,
+used here as a stand-in; it is not a recording of the car shown.
+
+All other sounds are by Joseph Sardin, [BigSoundBank.com](https://bigsoundbank.com), released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/):
+
+- Light snap: "[Industrial switch #2](https://bigsoundbank.com/industrial-switch-2-s3062.html)"
+- Studio hum: "[Neon or transformer #1](https://bigsoundbank.com/neon-or-transformer-1-s2118.html)"
+- Lamps on: "[Thermostat #1](https://bigsoundbank.com/thermostat-1-s2191.html)"
+- Whoosh: "[Whoosh #4](https://bigsoundbank.com/whoosh-4-s1796.html)"
+- Interface tick: "[Apple Magic Mouse, Single Click](https://bigsoundbank.com/apple-magic-mouse-single-click-s1742.html)"
+
+Changes made to every clip: trimmed, faded at the edges, mixed to mono, level-adjusted and re-encoded (MP3 or WAV).
+The idle and hum clips were also crossfaded into seamless loops, and the hum was low-pass filtered.
+
 ## Software
 
 Mesh decoding uses the [Draco](https://github.com/google/draco) decoder (Apache-2.0), as distributed with
