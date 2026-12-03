@@ -79,60 +79,127 @@ interface Pose {
   fit: number;
 }
 
-function pose(azDeg: number, elDeg: number, r: number, tx: number, ty: number, tz: number, fov: number, fit: number): Pose {
-  return { az: azDeg * DEG, el: elDeg * DEG, r, tx, ty, tz, fov, fit };
+/**
+ * `pan` slides the car to screen-right by that many metres (target moves along the camera's left), which is how
+ * a shot whose look-at target is not the car's centre (hero perspective, rear deck) is trimmed onto its mark.
+ */
+function pose(
+  azDeg: number,
+  elDeg: number,
+  r: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  fov: number,
+  fit: number,
+  pan = 0,
+): Pose {
+  const az = azDeg * DEG;
+  return { az, el: elDeg * DEG, r, tx: tx - Math.cos(az) * pan, ty, tz: tz + Math.sin(az) * pan, fov, fit };
 }
 
-/** Start (a) and end (b) pose of each shot's held beat, derived from the car's bounding box. */
-function buildPoses(car: CarHandle): { a: Pose[]; b: Pose[] } {
+/** Car measurements the poses are derived from. Taken once. */
+interface CarDims {
+  /** Length (Z), width (X), roof height above the floor. */
+  L: number;
+  W: number;
+  H: number;
+  cx: number;
+  cz: number;
+  wheelX: number;
+  wheelY: number;
+  wheelZ: number;
+  wheelDia: number;
+}
+
+function measureCar(car: CarHandle): CarDims {
   car.root.updateWorldMatrix(true, true);
   // Measure the paint meshes only (CONTRACT rev 2 item 1): antenna and stray parts distort the root box.
   const box = new THREE.Box3().setFromObject(car.body);
   if (box.isEmpty()) box.setFromObject(car.root);
-  const dims = new THREE.Vector3(1.85, 1.3, 4.5);
+  const size = new THREE.Vector3(1.85, 1.3, 4.5);
   const c = new THREE.Vector3(0, 0.65, 0);
   if (!box.isEmpty()) {
-    box.getSize(dims);
+    box.getSize(size);
     box.getCenter(c);
   }
+  const L = Math.max(size.z, 0.5);
+  const W = Math.max(size.x, 0.2);
   // Tyres rest on y = 0 by contract; the bodywork does not reach the floor, so height is taken to the roof.
-  const floor = 0;
-  const L = Math.max(dims.z, 0.5);
-  const W = Math.max(dims.x, 0.2);
-  const H = Math.max(box.isEmpty() ? dims.y : box.max.y, 0.2);
-
-  // Front-left wheel (+X, the side the camera travels down). Fall back to a proportional guess.
-  const wheel = new THREE.Vector3(c.x + W * 0.43, floor + H * 0.26, c.z + L * 0.3);
-  let wheelDia = H * 0.5;
+  const H = Math.max(box.isEmpty() ? size.y : box.max.y, 0.2);
+  const d: CarDims = {
+    L,
+    W,
+    H,
+    cx: c.x,
+    cz: c.z,
+    // Front-left wheel (+X, the side the camera travels down). Proportional guess unless a wheel is found.
+    wheelX: c.x + W * 0.43,
+    wheelY: H * 0.26,
+    wheelZ: c.z + L * 0.3,
+    wheelDia: H * 0.5,
+  };
   const wBox = new THREE.Box3();
-  const wCentre = new THREE.Vector3();
   for (let i = 0; i < 2 && i < car.wheels.length; i++) {
     wBox.setFromObject(car.wheels[i]);
     if (wBox.isEmpty()) continue;
-    wBox.getCenter(wCentre);
-    if (wCentre.x >= c.x) {
-      wheel.copy(wCentre);
-      wheelDia = Math.max(wBox.max.y - wBox.min.y, 0.2);
+    wBox.getCenter(c);
+    if (c.x >= d.cx) {
+      d.wheelX = c.x;
+      d.wheelY = c.y;
+      d.wheelZ = c.z;
+      d.wheelDia = Math.max(wBox.max.y - wBox.min.y, 0.2);
     }
   }
+  return d;
+}
 
-  const midY = floor + H * 0.45;
-  const a: Pose[] = [
-    pose(30, 8, L * 1.4, c.x, midY, c.z, 34, 1), // hero: 3/4 front
-    pose(90, 4, L * 1.15, c.x, floor + H * 0.42, c.z - L * 0.18, 30, 1), // profile: dolly start, whole car in frame
-    pose(60, 5, wheelDia * 2.9, wheel.x, wheel.y, wheel.z, 28, 0.3), // wheel: low close-up
-    pose(150, 20, L * 0.86, c.x, floor + H * 0.62, c.z - L * 0.34, 32, 0.8), // rear 3/4 down onto the deck and spoiler
-    pose(200, 78, L * 2.0, c.x, floor + H * 0.5, c.z, 36, 0.5), // top-down orbit
-    pose(326, 10, L * 2.0, c.x, midY, c.z, 36, 0.6), // finale: wide
-  ];
-  const b: Pose[] = [
-    pose(36, 8, L * 1.32, c.x, midY, c.z, 34, 1),
-    pose(90, 4, L * 1.15, c.x, floor + H * 0.42, c.z - L * 0.04, 30, 1), // dolly end: tail just inside the frame edge
-    pose(68, 5, wheelDia * 2.65, wheel.x, wheel.y, wheel.z, 28, 0.3),
-    pose(158, 20, L * 0.8, c.x, floor + H * 0.62, c.z - L * 0.34, 32, 0.8),
-    pose(230, 78, L * 2.0, c.x, floor + H * 0.5, c.z, 36, 0.5),
-    pose(334, 12, L * 2.4, c.x, midY, c.z, 36, 0.6), // pull-back
-  ];
+/**
+ * Start (a) and end (b) pose of each shot's held beat. Two compositions: `wide` for landscape viewports where the
+ * car owns the right 62 %, and a narrow one where it owns the top 60 % of a tall frame. Values were tuned against
+ * screenshots at 1440x900, 2560x1440 and 390x844.
+ */
+function buildPoses(d: CarDims, wide: boolean): { a: Pose[]; b: Pose[] } {
+  const { L, H, cx, cz } = d;
+  const midY = H * 0.45;
+  let a: Pose[];
+  let b: Pose[];
+  if (wide) {
+    a = [
+      pose(30, 8, L * 1.2, cx, midY, cz, 34, 1, 0.2), // hero: 3/4 front
+      pose(90, 4, L * 1.34, cx, H * 0.42, cz - L * 0.13, 30, 1), // profile: whole car in frame, dolly start
+      pose(60, 5, d.wheelDia * 2.9, d.wheelX, d.wheelY, d.wheelZ, 28, 0.3), // wheel: low close-up
+      pose(150, 20, L * 0.86, cx, H * 0.62, cz - L * 0.34, 32, 0.8, 0.3), // rear 3/4 down onto the deck and spoiler
+      pose(200, 78, L * 2.0, cx, H * 0.5, cz, 36, 0.5), // top-down orbit
+      pose(326, 10, L * 1.8, cx, midY, cz, 36, 0.6), // finale: wide
+    ];
+    b = [
+      pose(36, 8, L * 1.14, cx, midY, cz, 34, 1, 0.2),
+      pose(90, 4, L * 1.34, cx, H * 0.42, cz - L * 0.01, 30, 1), // dolly end: tail just inside the frame edge
+      pose(68, 5, d.wheelDia * 2.65, d.wheelX, d.wheelY, d.wheelZ, 28, 0.3),
+      pose(158, 20, L * 0.8, cx, H * 0.62, cz - L * 0.34, 32, 0.8, 0.3),
+      pose(230, 78, L * 2.0, cx, H * 0.5, cz, 36, 0.5),
+      pose(334, 12, L * 2.1, cx, midY, cz, 36, 0.6), // pull-back
+    ];
+  } else {
+    // Tall frames are width-limited, so shots turn more end-on to let the car sit larger.
+    a = [
+      pose(18, 16, L * 1.22, cx, midY, cz, 34, 1, 0.2), // hero: nearly head-on, looking down a little
+      pose(90, 5, L * 1.1, cx, H * 0.42, cz - L * 0.3, 30, 1), // profile: deliberate tail-to-nose dolly
+      pose(60, 5, d.wheelDia * 2.9, d.wheelX, d.wheelY, d.wheelZ, 28, 0.3),
+      pose(166, 24, L * 1.0, cx, H * 0.6, cz - L * 0.2, 32, 1),
+      pose(182, 78, L * 2.0, cx, H * 0.5, cz, 36, 0.5), // car upright in the frame
+      pose(338, 14, L * 1.7, cx, midY, cz, 36, 0.6, -0.15),
+    ];
+    b = [
+      pose(24, 16, L * 1.16, cx, midY, cz, 34, 1, 0.2),
+      pose(90, 5, L * 1.1, cx, H * 0.42, cz + L * 0.3, 30, 1),
+      pose(68, 5, d.wheelDia * 2.65, d.wheelX, d.wheelY, d.wheelZ, 28, 0.3),
+      pose(172, 24, L * 0.95, cx, H * 0.6, cz - L * 0.2, 32, 1),
+      pose(196, 78, L * 2.0, cx, H * 0.5, cz, 36, 0.5),
+      pose(344, 15, L * 1.95, cx, midY, cz, 36, 0.6, -0.15),
+    ];
+  }
 
   // The orbit creep is added at render time as ORBIT_CREEP * u; take it out here so poses land where authored.
   if (FEATURES.orbitCreep && !reducedMotion) {
@@ -144,34 +211,46 @@ function buildPoses(car: CarHandle): { a: Pose[]; b: Pose[] } {
   return { a, b };
 }
 
+/** Same rule as the overlay's CSS breakpoint: `(min-width: 900px) and (orientation: landscape)`. */
+function isWide(): boolean {
+  return window.innerWidth >= WIDE_MIN_WIDTH && window.innerWidth >= window.innerHeight;
+}
+
 /* ------------------------------------------------------------------ rig */
 
 export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): CameraRig {
-  const { a, b } = buildPoses(car);
+  const dims = measureCar(car);
+  let builtWide = isWide();
 
   /** Base pose. Written ONLY by the master timeline; the frame callback layers offsets on top. */
-  const base: Pose = { ...a[0] };
+  const base: Pose = { ...buildPoses(dims, builtWide).a[0] };
 
-  // Master timeline, in shot units: time k = section k's top at the top of the viewport.
-  const master = gsap.timeline({ paused: true });
-  for (let k = 0; k < SHOT_COUNT; k++) {
-    const beatStart = Math.max(0, k - HOLD);
-    const beatEnd = k === LAST ? TL_END : k + HOLD;
-    master.fromTo(
-      base,
-      { ...a[k] },
-      { ...b[k], duration: beatEnd - beatStart, ease: 'sine.inOut', immediateRender: false },
-      beatStart,
-    );
-    if (k < LAST) {
-      master.fromTo(
+  /** Master timeline, in shot units: time k = section k's top at the top of the viewport. */
+  function buildMaster(wide: boolean): gsap.core.Timeline {
+    const { a, b } = buildPoses(dims, wide);
+    Object.assign(base, a[0]); // a fresh timeline sits at time 0 without rendering, so seed the hero pose
+    const tl = gsap.timeline({ paused: true });
+    for (let k = 0; k < SHOT_COUNT; k++) {
+      const beatStart = Math.max(0, k - HOLD);
+      const beatEnd = k === LAST ? TL_END : k + HOLD;
+      tl.fromTo(
         base,
-        { ...b[k] },
-        { ...a[k + 1], duration: 1 - 2 * HOLD, ease: 'power2.inOut', immediateRender: false },
-        beatEnd,
+        { ...a[k] },
+        { ...b[k], duration: beatEnd - beatStart, ease: 'sine.inOut', immediateRender: false },
+        beatStart,
       );
+      if (k < LAST) {
+        tl.fromTo(
+          base,
+          { ...b[k] },
+          { ...a[k + 1], duration: 1 - 2 * HOLD, ease: 'power2.inOut', immediateRender: false },
+          beatEnd,
+        );
+      }
     }
+    return tl;
   }
+  let master = buildMaster(builtWide);
 
   // The one ScrollTrigger scrubs `driver.p` (smoothed 0..1 scroll progress). Each frame that is mapped
   // through the measured section offsets to a master-timeline time, so shot k always lines up with
@@ -290,6 +369,7 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
   let lastU = -1;
   let viewX = 0;
   let viewY = 0;
+  let viewAspect = 0;
 
   function frame(dt: number, elapsed: number): void {
     // Scroll velocity: normalised, smoothed, decays to 0 when the page stops moving.
@@ -314,6 +394,17 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
       }
     }
 
+    // The composition differs between wide and tall viewports; rebuild the timeline when that flips (resize, rotate).
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const wide = vw >= WIDE_MIN_WIDTH && vw >= vh;
+    if (wide !== builtWide) {
+      builtWide = wide;
+      master.kill();
+      master = buildMaster(wide);
+      lastU = -1;
+    }
+
     // Timeline -> base pose. Held at 0 (hero) until the intro is over.
     const u = warp(driver.p) * intro.gate;
     if (u !== lastU) {
@@ -325,17 +416,17 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
 
     // Framing rule: shift the projection so the car sits clear of the copy block, then pull back along the
     // view axis so it still fits the part of the viewport it owns. Read every frame, so resize needs no listener.
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const wide = vw >= WIDE_MIN_WIDTH && vw >= vh;
     const shiftX = wide ? WIDE_VIEW_SHIFT_X : 0;
     const shiftY = wide ? 0 : NARROW_VIEW_SHIFT_Y;
-    if (shiftX !== viewX || shiftY !== viewY) {
+    // setViewOffset overwrites camera.aspect with fullWidth / fullHeight, so it must be given the real canvas
+    // proportions, and re-applied whenever they change.
+    const aspect = vw > 0 && vh > 0 ? vw / vh : REF_ASPECT;
+    if (shiftX !== viewX || shiftY !== viewY || aspect !== viewAspect) {
       viewX = shiftX;
       viewY = shiftY;
-      camera.setViewOffset(1, 1, shiftX, shiftY, 1, 1); // normalised, so it survives the scene's own resize
+      viewAspect = aspect;
+      camera.setViewOffset(aspect, 1, shiftX * aspect, shiftY, aspect, 1);
     }
-    const aspect = camera.aspect > 0 ? camera.aspect : REF_ASPECT;
     let fitScale = REF_ASPECT / (aspect * (wide ? WIDE_CAR_REGION : 1));
     if (!wide && fitScale < 1 / NARROW_CAR_REGION) fitScale = 1 / NARROW_CAR_REGION;
     if (fitScale < 1) fitScale = 1;
