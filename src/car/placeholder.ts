@@ -461,9 +461,12 @@ function wheelGeometry(radius: number, width: number): WheelGeo {
 export function buildPlaceholder(): BuiltCar {
   const root = new THREE.Group();
   root.name = 'car';
+  // `body` holds only the painted panels (what fx sweeps light across); everything else is detail.
   const body = new THREE.Group();
   body.name = 'car-body';
-  root.add(body);
+  const details = new THREE.Group();
+  details.name = 'car-details';
+  root.add(body, details);
 
   const flakes = createFlakeTexture();
   const paint = createPaint(flakes);
@@ -510,7 +513,7 @@ export function buildPlaceholder(): BuiltCar {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = name;
     mesh.castShadow = shadow;
-    body.add(mesh);
+    (mat === paint || mat === paintCut ? body : details).add(mesh);
     return mesh;
   };
 
@@ -566,7 +569,7 @@ export function buildPlaceholder(): BuiltCar {
     lens.scale.set(0.128, 0.152, 0.055);
     lens.position.set(x, y, z).addScaledVector(nrm, -0.024);
     tagLamp(lens, 'head');
-    body.add(lens);
+    details.add(lens);
     headlights.push(lens);
 
     const bezel = add('headlight-bezel', bezelGeo, chrome);
@@ -579,7 +582,7 @@ export function buildPlaceholder(): BuiltCar {
   tailBar.name = 'taillight-bar';
   tailBar.material.side = THREE.DoubleSide;
   tagLamp(tailBar, 'tail');
-  body.add(tailBar);
+  details.add(tailBar);
 
   // Door mirrors and tailpipes.
   const mirrorGeo = new THREE.SphereGeometry(1, 16, 10);

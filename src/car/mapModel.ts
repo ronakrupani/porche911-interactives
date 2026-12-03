@@ -13,6 +13,15 @@ export interface ModelMap {
    * target a node, any parent group, or a material.
    */
   wheels: RegExp[];
+  /**
+   * Names of the model's own spin nodes, in order FL, FR, RL, RR. When all four exist they are used
+   * as-is (they must sit on the axle with the axle along local X) and `wheels` is ignored.
+   */
+  wheelNodes: [string, string, string, string] | null;
+  /** Nodes whose rotation is zeroed on load (steering yaw baked into the source pose). */
+  straighten: string[];
+  /** Node handed out as `CarHandle.body`; null = the whole model. */
+  bodyNode: string | null;
   /** Meshes under a wheel node that must not spin (calipers). */
   wheelExclude: RegExp[];
   headlights: RegExp[];
@@ -23,17 +32,48 @@ export interface ModelMap {
   hide: RegExp[];
   /** Extra rotation about Y (degrees) that makes the model face +Z, or 'auto' to work it out. */
   yawDeg: number | 'auto';
-  /** Target overall length in metres. */
-  length: number;
+  /** Move the model so it is centred in X/Z with its lowest point on y = 0. False = trust the file. */
+  recentre: boolean;
+  /** Target overall length in metres, or null to keep the model's own scale. */
+  length: number | null;
   headEmissive: number;
   tailEmissive: number;
   /** Swap matched glass for our tinted glass (true) or keep the model's own material (false). */
   replaceGlass: boolean;
+  /** Recolour the model's own paint material (true) or swap in our generic clearcoat paint (false). */
+  keepPaint: boolean;
 }
 
-/** THE table. Generic guesses until the orchestrator sends the real node names. */
+/**
+ * THE table. Filled in for public/models/911.glb (1975 930 Turbo, see .reports/asset-scout.md):
+ * already +Z forward, true scale (4.29 m), tyres on y = 0, mesh nodes named `<object>__<material>`.
+ */
 export const MODEL_MAP: ModelMap = {
+  wheels: [],
+  wheelNodes: ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR'],
+  straighten: ['wheel_FL_steer', 'wheel_FR_steer'],
+  bodyNode: 'body_paint',
+  wheelExclude: [],
+  headlights: [/\| lights_head$/],
+  taillights: [/\| lights_tail$/],
+  paint: [/\| body_paint$/],
+  glass: [/\| (glass|headlight_lens)$/],
+  hide: [/^plate_(front|rear)$/],
+  yawDeg: 0,
+  recentre: false,
+  length: null,
+  headEmissive: HEAD_EMISSIVE,
+  tailEmissive: TAIL_EMISSIVE,
+  replaceGlass: false,
+  keepPaint: true,
+};
+
+/** Name guesses for an unknown model: pass as the second argument of `mapModel` when trying a new file. */
+export const GENERIC_MAP: ModelMap = {
   wheels: [/wheel|tyre|tire|(^|[^a-z])rim/i],
+  wheelNodes: null,
+  straighten: [],
+  bodyNode: null,
   wheelExclude: [/caliper|brake.?pad/i],
   headlights: [/head.?(light|lamp)|front.?light/i],
   taillights: [/tail.?(light|lamp)|rear.?light|brake.?light/i],
@@ -41,10 +81,12 @@ export const MODEL_MAP: ModelMap = {
   glass: [/glass|window|windshield|windscreen/i],
   hide: [],
   yawDeg: 'auto',
+  recentre: true,
   length: 4.5,
   headEmissive: HEAD_EMISSIVE,
   tailEmissive: TAIL_EMISSIVE,
   replaceGlass: true,
+  keepPaint: false,
 };
 
 const matches = (patterns: RegExp[], text: string): boolean => patterns.some((p) => p.test(text));
@@ -67,6 +109,7 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
     if (o !== model && matches(map.hide, o.name)) hidden.push(o);
   });
   for (const o of hidden) o.removeFromParent();
+  for (const name of map.straighten) model.getObjectByName(name)?.rotation.set(0, 0, 0);
 
   const wheelMeshes: THREE.Mesh[] = [];
   const headMeshes: THREE.Mesh[] = [];
@@ -78,7 +121,8 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     meshCount++;
-    mesh.castShadow = true;
+    const first = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    mesh.castShadow = !first?.transparent; // see-through shells (glass, lacquer overlay) cast nothing
     const key = meshKey(mesh, model);
     if (matches(map.wheels, key)) {
       if (!matches(map.wheelExclude, key)) wheelMeshes.push(mesh);
@@ -107,14 +151,14 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
   const tmp = new THREE.Vector3();
   const measure = (): void => {
     root.updateMatrixWorld(true);
-    box.setFromObject(norm);
+    box.setFromObject(norm, true); // precise: rotated child nodes would skew a loose box
     box.getSize(size);
     box.getCenter(centre);
   };
   const meanZ = (list: THREE.Mesh[]): number | null => {
     if (list.length === 0) return null;
     let sum = 0;
-    for (const m of list) sum += tmpBox.setFromObject(m).getCenter(tmp).z;
+    for (const m of list) sum += tmpBox.setFromObject(m, true).getCenter(tmp).z;
     return sum / list.length;
   };
 
@@ -130,10 +174,14 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
     norm.rotation.y = THREE.MathUtils.degToRad(map.yawDeg);
   }
   measure();
-  norm.scale.setScalar(map.length / size.z);
-  measure();
-  norm.position.set(-centre.x, -box.min.y, -centre.z);
-  measure();
+  if (map.length !== null) {
+    norm.scale.setScalar(map.length / size.z);
+    measure();
+  }
+  if (map.recentre) {
+    norm.position.set(-centre.x, -box.min.y, -centre.z);
+    measure();
+  }
 
   // ---- wheels: bucket by corner, then hang each corner from a pivot on its axle ----
   const corners: THREE.Mesh[][] = [[], [], [], []];
@@ -149,7 +197,7 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
     corners[i].push(mesh);
     cornerBox[i].union(tmpBox);
   }
-  const wheels: THREE.Object3D[] = corners.map((list, i) => {
+  const bucketWheels = (): THREE.Object3D[] => corners.map((list, i) => {
     const pivot = new THREE.Group();
     pivot.name = `wheel-${i < 2 ? 'front' : 'rear'}-${i % 2 === 0 ? 'left' : 'right'}`;
     if (list.length === 0) {
@@ -163,6 +211,9 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
     for (const mesh of list) pivot.attach(mesh);
     return pivot;
   });
+  const named = map.wheelNodes?.map((name) => model.getObjectByName(name));
+  const wheels: THREE.Object3D[] =
+    named && named.every((o): o is THREE.Object3D => o !== undefined) ? named : bucketWheels();
 
   // ---- lamps: each mesh gets its own dark-until-lit material ----
   const lamp = (mesh: THREE.Mesh, kind: 'head' | 'tail'): THREE.Mesh => {
@@ -178,18 +229,37 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
   if (taillights.length === 0) console.warn('[car] no taillight meshes matched; fill in MODEL_MAP.taillights');
 
   // ---- paint and glass ----
-  const paint = createPaint(null);
-  extras.add(paint);
-  for (const mesh of paintMeshes) mesh.material = paint;
+  const own = new Set<THREE.MeshStandardMaterial>();
+  let ownable = map.keepPaint && paintMeshes.length > 0;
+  for (const mesh of paintMeshes) {
+    const m = mesh.material as THREE.MeshStandardMaterial;
+    if (Array.isArray(mesh.material) || !m.isMeshStandardMaterial) ownable = false;
+    else own.add(m);
+  }
+  let paintColor: THREE.Color;
+  if (ownable) {
+    // Recolour the model's own lacquer: every paint material shares one Color instance.
+    const [lead, ...rest] = own;
+    paintColor = lead.color;
+    for (const m of rest) m.color = paintColor;
+  } else {
+    const paint = createPaint(null);
+    extras.add(paint);
+    paintColor = paint.color;
+    for (const mesh of paintMeshes) mesh.material = paint;
+  }
   if (paintMeshes.length === 0) console.warn('[car] no paint meshes matched; setPaint will have no visible effect');
   if (map.replaceGlass && glassMeshes.length > 0) {
     const glass = createGlass(true);
     for (const mesh of glassMeshes) {
       mesh.material = glass;
-      mesh.castShadow = false;
       mesh.renderOrder = 1;
     }
   }
+  for (const mesh of glassMeshes) mesh.castShadow = false;
 
-  return { root, body, wheels, headlights, taillights, paintColor: paint.color, extras };
+  const bodyNode = map.bodyNode ? model.getObjectByName(map.bodyNode) : undefined;
+  if (map.bodyNode && !bodyNode) console.warn(`[car] body node "${map.bodyNode}" not found; using the whole model`);
+
+  return { root, body: bodyNode ?? body, wheels, headlights, taillights, paintColor, extras };
 }

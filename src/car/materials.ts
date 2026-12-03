@@ -71,15 +71,36 @@ export function createGlass(seeThrough: boolean): THREE.MeshPhysicalMaterial {
 }
 
 /**
+ * Alpha-blended lamp glass would scale its own glow by its (often near-zero) alpha, so a lit lamp
+ * stayed invisible. This lifts the fragment's alpha with the emissive level: untouched at
+ * emissiveIntensity 0, a solid glowing lens when fully on.
+ */
+function glowThroughAlpha(mat: THREE.MeshStandardMaterial): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      diffuseColor.a = max(diffuseColor.a, clamp(max(totalEmissiveRadiance.r, max(totalEmissiveRadiance.g, totalEmissiveRadiance.b)), 0.0, 1.0));`,
+    );
+  };
+  mat.customProgramCacheKey = () => 'car-lamp-glow';
+}
+
+/**
  * A lamp material: dark until fx raises `emissiveIntensity`. One per mesh, never shared.
- * `src` (a real model's material) is copied so its maps survive.
+ * `src` (a real model's material) is cloned so its maps and subclass survive.
  */
 export function createLampMaterial(kind: 'head' | 'tail', src?: THREE.Material): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial();
   if (src && (src as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
-    THREE.MeshStandardMaterial.prototype.copy.call(mat, src as THREE.MeshStandardMaterial);
-    if (mat.emissive.getHex() === 0) mat.emissive.set(kind === 'head' ? 0xeaf2ff : 0xff1a1a);
-  } else if (kind === 'head') {
+    // Clone keeps the subclass (clearcoat etc.) and every map.
+    const copy = (src as THREE.MeshStandardMaterial).clone();
+    if (copy.emissive.getHex() === 0) copy.emissive.set(kind === 'head' ? 0xeaf2ff : 0xff1a1a);
+    copy.emissiveIntensity = 0;
+    if (copy.transparent) glowThroughAlpha(copy);
+    return copy;
+  }
+  const mat = new THREE.MeshStandardMaterial();
+  if (kind === 'head') {
     mat.color.set(0xdfe6ee);
     mat.metalness = 0.9;
     mat.roughness = 0.12;
