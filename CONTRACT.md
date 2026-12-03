@@ -83,3 +83,28 @@ await car → `initCameraRig(camera, car)` → `initFx(ctx, car)` → `overlay.b
 - Resize is handled (scene owns renderer/camera/composer size; others must not assume a fixed viewport).
 - Mobile: use `isMobile` to cut pixel ratio, particle counts and post cost.
 - `reducedMotion`: no large automatic motion; content still reachable.
+
+## Revision 2 (after review) — these override anything above
+
+1. **`CarHandle.body` contains only the paint meshes** (meshes using the paint material), parented in one group.
+   Trim, glass, interior, lamps, plates and wheels live elsewhere under `root`. Consumers that need the car's size
+   (camera poses, fx ranges) measure `Box3().setFromObject(car.body)`, NOT `car.root` (antenna/stray parts distort it).
+2. **Left is +X** (car faces +Z). `wheels` = FL(+X), FR(-X), RL(+X), RR(-X).
+3. `CarHandle.dispose?(): void` exists (optional in the type; car implements it).
+4. Car sets `castShadow = true` on body and wheel meshes. Launch paint is `#b9bdc2` (overlay's first swatch, which
+   starts pressed). The real model is true scale (4.29 m long): do not rescale it to 4.5.
+5. **Lights: fx animates `light.intensity` only.** Scene derives panel brightness, `scene.environmentIntensity`,
+   shadow strength and floor from `intensity / baseIntensity` every frame. Nobody else touches panels.
+6. **`uRippleTime` is a free-running clock** that fx advances every frame and never resets.
+7. **Layers.** Layer 0 = everything real. **Layer 1 = "not in the mirror"**: scene enables layer 1 on the main camera
+   and renders the floor mirror with layer 0 only. fx puts dust, speed lines and sweep shells on layer 1.
+8. **Framing rule (camera + overlay).** Viewport ≥ 900 px wide and landscape: every shot's copy block sits in the
+   **left 38 %** of the viewport, vertically centred or lower; the camera frames the car centred in the **right 62 %**
+   (its visual centre at 69 % of the width; use `camera.setViewOffset` or an equivalent look-at shift). Otherwise
+   (narrow or portrait): copy occupies the **bottom 40 %**, the car is framed in the **top 60 %**. The profile dolly
+   may let the car extend under the copy, but the copy then needs a soft scrim. Recompute on resize.
+9. **`section:enter` is emitted when the camera's smoothed position arrives at the shot**, not on raw scroll.
+10. **Intro failsafe lives in fx**: if `loader:hidden` has not arrived 6 s after `load:done`, fx finishes the intro
+    (lit state + `intro:done`) itself. Overlay's own 10 s unlock stays as a last resort.
+11. The model is a **1975 911 (930) Turbo**: copy must describe that car (whale-tail spoiler, turbocharged air-cooled
+    3.0 l flat-six), with spec figures labelled illustrative. The shot ids stay as they are.

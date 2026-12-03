@@ -4,15 +4,16 @@ import type * as THREE from 'three';
 export interface CarHandle {
   /** Whole car. Faces +Z, up +Y, tyres rest on y = 0, centred on the origin, ~4.5 units long (1 unit = 1 m). */
   root: THREE.Group;
-  /** The painted bodywork (a mesh or a group of meshes). */
+  /** A group holding ONLY the meshes that use the paint material. Measure the car from this, not from root. */
   body: THREE.Object3D;
-  /** Order: front-left, front-right, rear-left, rear-right. Each spins about its LOCAL X axis (rotation.x). */
+  /** Order: front-left (+X), front-right (-X), rear-left, rear-right. Each spins about its LOCAL X axis (rotation.x). */
   wheels: THREE.Object3D[];
   /** Meshes whose material is a MeshStandardMaterial (or subclass) with an emissive colour. */
   headlights: THREE.Mesh[];
   taillights: THREE.Mesh[];
   /** Tweens the paint to a new colour. Emits `paint:change` on the bus. */
   setPaint(color: THREE.ColorRepresentation): void;
+  dispose?(): void;
 }
 
 /** One studio softbox. fx animates `light.intensity` between 0 and `baseIntensity`. */
