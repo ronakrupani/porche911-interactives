@@ -8,8 +8,8 @@ export interface Dust {
   dispose(): void;
 }
 
-const MAX_BEAMS = 4;
-const COUNT = isMobile ? 110 : 320;
+const MAX_BEAMS = 3;
+const COUNT = isMobile ? 60 : 150;
 const MAX_BEAM_LENGTH = 12;
 /** Beam radius at the light and how much it widens per unit travelled. */
 const R0 = 0.2;
@@ -17,6 +17,8 @@ const SPREAD = 0.065;
 /** Beams and motes stop this far above the floor. */
 const FLOOR_CLEARANCE = 0.08;
 const DRIFT = 0.16;
+/** Motes live only where a beam is within this distance of what it lights (the car). */
+const NEAR = 2.6;
 
 const VERT = /* glsl */ `
 attribute vec4 aSeed; // phase x3, size/twinkle
@@ -25,7 +27,7 @@ uniform float uViewH; // drawing buffer height in px
 uniform float uSize;
 uniform vec3 uBeamPos[${MAX_BEAMS}];
 uniform vec3 uBeamDir[${MAX_BEAMS}];
-uniform vec2 uBeamInfo[${MAX_BEAMS}]; // x: length, y: how lit the beam is, 0..1
+uniform vec3 uBeamInfo[${MAX_BEAMS}]; // x: length, y: how lit the beam is 0..1, z: distance to target
 varying float vAlpha;
 void main() {
   // Slow bounded drift: no wrapping, no CPU work.
@@ -45,7 +47,9 @@ void main() {
     float radius = ${R0.toFixed(2)} + max(along, 0.0) * ${SPREAD.toFixed(2)};
     float inside = 1.0 - smoothstep(radius * 0.35, radius, radial);
     float span = smoothstep(0.0, 0.6, along) * (1.0 - smoothstep(uBeamInfo[i].x * 0.8, uBeamInfo[i].x, along));
-    lit = max(lit, inside * span * uBeamInfo[i].y);
+    // Only the stretch of beam around the car: no specks out in the dark of the studio.
+    float nearCar = 1.0 - smoothstep(${(NEAR * 0.6).toFixed(2)}, ${NEAR.toFixed(2)}, abs(along - uBeamInfo[i].z));
+    lit = max(lit, inside * span * nearCar * uBeamInfo[i].y);
   }
 
   vec4 mv = viewMatrix * vec4(world, 1.0);
@@ -88,12 +92,12 @@ export function createDust(ctx: SceneContext): Dust {
   const scene = ctx.scene;
   const beamPos: THREE.Vector3[] = [];
   const beamDir: THREE.Vector3[] = [];
-  const beamInfo: THREE.Vector2[] = [];
+  const beamInfo: THREE.Vector3[] = [];
   const beamLights: StudioLight[] = [];
   for (let i = 0; i < MAX_BEAMS; i++) {
     beamPos.push(new THREE.Vector3(0, 100, 0));
     beamDir.push(new THREE.Vector3(0, -1, 0));
-    beamInfo.push(new THREE.Vector2(1, 0));
+    beamInfo.push(new THREE.Vector3(1, 0, 0));
   }
 
   // A beam per light that has a real position, aimed at its target (or at the car).
@@ -120,7 +124,7 @@ export function createDust(ctx: SceneContext): Dust {
     const dy = beamDir[b].y;
     if (dy < -1e-3) len = Math.min(len, (origin.y - FLOOR_CLEARANCE) / -dy);
     if (len < 1) continue; // light at or under the floor: no beam worth showing
-    beamInfo[b].set(len, 0);
+    beamInfo[b].set(len, 0, dist);
     beamLights.push(sl);
   }
 
@@ -137,7 +141,10 @@ export function createDust(ctx: SceneContext): Dust {
     // Any two axes perpendicular to the beam.
     u.set(Math.abs(dir.y) > 0.9 ? 1 : 0, Math.abs(dir.y) > 0.9 ? 0 : 1, 0).cross(dir).normalize();
     w.copy(dir).cross(u);
-    const along = (0.1 + Math.random() * 0.85) * beamInfo[b].x;
+    // Scatter only along the stretch near the target.
+    const lo = Math.max(0.3, beamInfo[b].z - NEAR);
+    const hi = Math.max(lo, Math.min(beamInfo[b].x * 0.95, beamInfo[b].z + NEAR));
+    const along = lo + Math.random() * (hi - lo);
     const radius = (R0 + along * SPREAD) * Math.sqrt(Math.random());
     const ang = Math.random() * Math.PI * 2;
     p.copy(beamPos[b])
@@ -162,8 +169,8 @@ export function createDust(ctx: SceneContext): Dust {
   const uniforms = {
     uTime: { value: 0 },
     uViewH: { value: ctx.renderer.domElement.height },
-    uSize: { value: 0.022 },
-    uOpacity: { value: 0.4 },
+    uSize: { value: 0.026 },
+    uOpacity: { value: 0.26 },
     uColor: { value: new THREE.Color(1.0, 0.95, 0.86) },
     uBeamPos: { value: beamPos },
     uBeamDir: { value: beamDir },
