@@ -19,11 +19,15 @@ export interface Lighting {
   pulse(): void;
   /** Stops a running pulse and returns the lamps to base. */
   cancelPulse(): void;
+  /** Hold-to-rev flare, 0..1: lamps glow above base. Cheap to call every frame; allocation-free. */
+  setFlare(amount: number): void;
   dispose(): void;
 }
 
 const HEAD_PULSE = 0.35;
 const TAIL_PULSE = 0.15;
+const HEAD_FLARE = 0.45;
+const TAIL_FLARE = 0.3;
 
 // Sound cues for the audio module (CONTRACT rev 3, item 4).
 function cueLightSnap(): void {
@@ -62,6 +66,7 @@ export function createLighting(ctx: SceneContext, car: CarHandle): Lighting {
   const tails = collectLamps(car.taillights);
   /** level: 0 = off, 1 = base. pulse: extra on top, 0..1. */
   const lamp = { level: 1, pulse: 0 };
+  let flare = 0;
 
   let introTl: gsap.core.Timeline | null = null;
   let pulseTl: gsap.core.Timeline | null = null;
@@ -74,8 +79,8 @@ export function createLighting(ctx: SceneContext, car: CarHandle): Lighting {
   }
 
   function applyLamps(): void {
-    const h = lamp.level * (1 + lamp.pulse * HEAD_PULSE);
-    const t = lamp.level * (1 + lamp.pulse * TAIL_PULSE);
+    const h = lamp.level * (1 + lamp.pulse * HEAD_PULSE + flare * HEAD_FLARE);
+    const t = lamp.level * (1 + lamp.pulse * TAIL_PULSE + flare * TAIL_FLARE);
     for (let i = 0; i < heads.length; i++) heads[i].mat.emissiveIntensity = heads[i].base * h;
     for (let i = 0; i < tails.length; i++) tails[i].mat.emissiveIntensity = tails[i].base * t;
   }
@@ -171,6 +176,15 @@ export function createLighting(ctx: SceneContext, car: CarHandle): Lighting {
 
     cancelPulse,
 
+    setFlare(amount) {
+      const a = amount < 0 ? 0 : amount > 1 ? 1 : amount;
+      const d = a - flare;
+      if (d < 0.002 && d > -0.002 && !(a === 0 && flare !== 0)) return;
+      flare = a;
+      // While a timeline runs it applies the lamps itself each tick.
+      if (!introTl) applyLamps();
+    },
+
     dispose() {
       killIntro();
       if (pulseTl) pulseTl.kill();
@@ -179,6 +193,7 @@ export function createLighting(ctx: SceneContext, car: CarHandle): Lighting {
       for (let i = 0; i < levels.length; i++) gsap.killTweensOf(levels[i]);
       // Leave the scene lit rather than stuck half-way through a flicker.
       lamp.pulse = 0;
+      flare = 0;
       setAll(1);
     },
   };

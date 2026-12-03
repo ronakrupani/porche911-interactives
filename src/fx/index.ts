@@ -2,6 +2,7 @@ import type { CarHandle, FxHandle, FxSwitches, SceneContext } from '../types';
 import { bus } from '../shared/bus';
 import { onFrame } from '../shared/ticker';
 import { reducedMotion } from '../shared/env';
+import { revState } from '../shared/rev';
 import { createLighting } from './lighting';
 import { createSweep, type Sweep } from './sweep';
 import { createSpeedLines, type SpeedLines } from './speedLines';
@@ -9,7 +10,7 @@ import { createDust, type Dust } from './dust';
 import { createRipple } from './ripple';
 
 /** How long after `load:done` fx waits for `loader:hidden` before finishing the intro itself. */
-const FAILSAFE_MS = 6000;
+const FAILSAFE_MS = 15000;
 
 /**
  * The effects layer. Each effect sits behind a switch in `FxSwitches`; switching one off hides
@@ -65,7 +66,7 @@ export function initFx(ctx: SceneContext, car: CarHandle): FxHandle {
     if (switches.lightSweep && sweep) sweep.trigger();
   }
 
-  // Failsafe (CONTRACT rev 2, item 10): if the loader never reports hidden, light up anyway.
+  // Failsafe (CONTRACT rev 2 item 10, 15 s since rev 4 item 6): if the loader never reports hidden, light up anyway.
   let failsafe: ReturnType<typeof setTimeout> | undefined;
   function clearFailsafe(): void {
     if (failsafe !== undefined) clearTimeout(failsafe);
@@ -106,6 +107,8 @@ export function initFx(ctx: SceneContext, car: CarHandle): FxHandle {
     if (switches.lightSweep && sweep) sweep.update(dt);
     if (switches.speedLines && speedLines) speedLines.update(dt);
     if (switches.floorRipple) ripple.update(dt);
+    // Hold-to-rev: lamps flare with the revs (same switch as the lamp pulse).
+    if (switches.headlightPulse) lighting.setFlare(revState.amount);
   });
 
   return {
@@ -135,7 +138,10 @@ export function initFx(ctx: SceneContext, car: CarHandle): FxHandle {
           dust?.setEnabled(on);
           break;
         case 'headlightPulse':
-          if (!on) lighting.cancelPulse();
+          if (!on) {
+            lighting.cancelPulse();
+            lighting.setFlare(0);
+          }
           break;
       }
     },

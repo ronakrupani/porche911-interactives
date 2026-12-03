@@ -1,5 +1,6 @@
 import type { FloorUniforms } from '../types';
 import { scrollState } from '../shared/scroll';
+import { revState } from '../shared/rev';
 
 export interface Ripple {
   /** Fire a pulse centred on world (x, z). */
@@ -15,6 +16,8 @@ const MAX_AMP = 0.45;
 const DECAY = 1.6; // per second
 const ATTACK = 14; // per second
 const SCROLL_AMP = 0.08;
+/** At redline the floor shivers harder than scrolling ever makes it. */
+const REV_AMP = 0.22;
 
 /**
  * Drives the floor's three ripple uniforms and nothing else.
@@ -43,7 +46,9 @@ export function createRipple(u: FloorUniforms): Ripple {
       energy *= Math.exp(-DECAY * dt);
       if (energy < 0.001) energy = 0;
       // Smooth the scroll contribution so it never steps.
-      const target = Math.min(1, Math.abs(scrollState.velocity)) * SCROLL_AMP;
+      let target = Math.min(1, Math.abs(scrollState.velocity)) * SCROLL_AMP;
+      const rev = Math.min(1, revState.amount) * REV_AMP;
+      if (rev > target) target = rev;
       scrollAmp += (target - scrollAmp) * Math.min(1, dt * 6);
       const amp = energy * PULSE_AMP * (1 - Math.exp(-ATTACK * sincePulse)) + scrollAmp;
       u.uRippleAmp.value = amp > MAX_AMP ? MAX_AMP : amp;
