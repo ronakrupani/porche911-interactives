@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
-/** Launch colour: a warm GT silver. */
-export const DEFAULT_PAINT = 0xc0c4c8;
+/** Launch colour: the overlay's first swatch (Studio Silver), per contract rev. 2. */
+export const DEFAULT_PAINT = 0xb9bdc2;
 
 /** Full-on emissive values, stored in `mesh.userData.baseEmissive`. fx tweens 0 -> this. */
 export const HEAD_EMISSIVE = 4;

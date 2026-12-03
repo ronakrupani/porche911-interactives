@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import gsap from 'gsap';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { CarHandle } from '../types';
 import { bus } from '../shared/bus';
 import { disposeBuilt, type BuiltCar } from './built';
 import { mapModel } from './mapModel';
+import { DEFAULT_PAINT } from './materials';
 import { buildPlaceholder } from './placeholder';
 
 /** Set to false to skip the download and always show the code-built car. */
@@ -16,11 +18,6 @@ const PAINT_SECONDS = 0.8;
 /** The download fills the bar to here; decoding and mapping take the rest. */
 const DOWNLOAD_SHARE = 0.9;
 
-/** CarHandle plus the internal teardown. Other modules only ever see CarHandle. */
-interface CarInternal extends CarHandle {
-  dispose(): void;
-}
-
 /**
  * Downloads the model, reporting progress. Resolves null when there is no usable file:
  * a 404, or Vite's dev server answering the missing path with index.html.
@@ -30,7 +27,7 @@ async function fetchModel(): Promise<ArrayBuffer | null> {
   if (!res.ok) return null;
   if ((res.headers.get('content-type') ?? '').includes('text/html')) return null;
 
-  let bytes: Uint8Array;
+  let buffer: ArrayBuffer;
   if (res.body) {
     const total = Number(res.headers.get('content-length')) || 0;
     const reader = res.body.getReader();
@@ -45,19 +42,20 @@ async function fetchModel(): Promise<ArrayBuffer | null> {
       const ratio = total > 0 ? Math.min(1, loaded / total) : 1 - 1 / (1 + loaded / 2e6);
       bus.emit('load:progress', { ratio: ratio * DOWNLOAD_SHARE });
     }
-    bytes = new Uint8Array(loaded);
+    buffer = new ArrayBuffer(loaded);
+    const all = new Uint8Array(buffer);
     let offset = 0;
     for (const chunk of chunks) {
-      bytes.set(chunk, offset);
+      all.set(chunk, offset);
       offset += chunk.length;
     }
   } else {
-    bytes = new Uint8Array(await res.arrayBuffer());
+    buffer = await res.arrayBuffer();
   }
 
   // Binary glTF starts with the ASCII magic "glTF".
-  if (bytes.length < 20 || bytes[0] !== 0x67 || bytes[1] !== 0x6c || bytes[2] !== 0x54 || bytes[3] !== 0x46) return null;
-  return bytes.buffer as ArrayBuffer;
+  if (buffer.byteLength < 20 || new DataView(buffer).getUint32(0, true) !== 0x46546c67) return null;
+  return buffer;
 }
 
 async function parseModel(buffer: ArrayBuffer): Promise<GLTF> {
@@ -65,6 +63,7 @@ async function parseModel(buffer: ArrayBuffer): Promise<GLTF> {
   draco.setDecoderPath(DRACO_PATH);
   const loader = new GLTFLoader();
   loader.setDRACOLoader(draco);
+  loader.setMeshoptDecoder(MeshoptDecoder);
   try {
     return await new Promise<GLTF>((resolve, reject) => {
       loader.parse(buffer, `${import.meta.env.BASE_URL}models/`, resolve, reject);
@@ -110,13 +109,14 @@ export async function loadCar(scene: THREE.Scene): Promise<CarHandle> {
     }
   }
   const car = built;
+  car.paintColor.set(DEFAULT_PAINT);
   scene.add(car.root);
   bus.emit('load:progress', { ratio: 1 });
 
   const target = new THREE.Color();
   let tween: gsap.core.Tween | null = null;
 
-  const handle: CarInternal = {
+  const handle: CarHandle = {
     root: car.root,
     body: car.body,
     wheels: car.wheels,

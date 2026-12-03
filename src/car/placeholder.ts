@@ -517,7 +517,9 @@ export function buildPlaceholder(): BuiltCar {
     return mesh;
   };
 
-  add('body-skin', bodyGeometry(), paintCut, true);
+  // The arches exist only in this material's shader, so any other material drawn on this geometry
+  // (fx's sweep shell) would paint across the wheel openings. fx skips meshes flagged noSweep.
+  add('body-skin', bodyGeometry(), paintCut, true).userData.noSweep = true;
   add('greenhouse', cabinGeometry(), paint, true);
   add('ducktail', ducktailGeometry(), paint, true);
 
@@ -539,7 +541,7 @@ export function buildPlaceholder(): BuiltCar {
       const plate = add('arch-plate', new THREE.CircleGeometry(archRadius + 0.02, 24, -0.3, Math.PI + 0.6), trim);
       plate.rotation.y = Math.PI / 2;
       plate.position.set(side * ARCH_INNER_X, spec.r, zAxle);
-      add('arch-lip', archLipGeometry(side, zAxle, archRadius), paint);
+      add('arch-lip', archLipGeometry(side, zAxle, archRadius), paint, true);
     }
   }
 
@@ -626,10 +628,10 @@ export function buildPlaceholder(): BuiltCar {
         face.add(mesh);
       };
       part(g.tyre, rubber, true);
-      part(g.barrel, alloy, false);
-      part(g.spokes, alloy, false);
-      part(g.cap, chrome, false);
-      part(g.disc, iron, false);
+      part(g.barrel, alloy, true);
+      part(g.spokes, alloy, true);
+      part(g.cap, chrome, true);
+      part(g.disc, iron, true);
       root.add(pivot);
       wheels.push(pivot);
 

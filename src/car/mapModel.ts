@@ -20,8 +20,6 @@ export interface ModelMap {
   wheelNodes: [string, string, string, string] | null;
   /** Nodes whose rotation is zeroed on load (steering yaw baked into the source pose). */
   straighten: string[];
-  /** Node handed out as `CarHandle.body`; null = the whole model. */
-  bodyNode: string | null;
   /** Meshes under a wheel node that must not spin (calipers). */
   wheelExclude: RegExp[];
   headlights: RegExp[];
@@ -52,13 +50,14 @@ export const MODEL_MAP: ModelMap = {
   wheels: [],
   wheelNodes: ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR'],
   straighten: ['wheel_FL_steer', 'wheel_FR_steer'],
-  bodyNode: 'body_paint',
   wheelExclude: [],
   headlights: [/\| lights_head$/],
   taillights: [/\| lights_tail$/],
   paint: [/\| body_paint$/],
   glass: [/\| (glass|headlight_lens)$/],
-  hide: [/^plate_(front|rear)$/],
+  // Blank plates; the dusty lacquer shell (it greys every paint colour); a stray part reaching y = 1.64.
+  // asset-scout is removing the last two from the file; the patterns keep older copies working.
+  hide: [/^plate_(front|rear)$/, /^body_clearcoat_overlay$/, /^misc_small_part$/],
   yawDeg: 0,
   recentre: false,
   length: null,
@@ -73,8 +72,7 @@ export const GENERIC_MAP: ModelMap = {
   wheels: [/wheel|tyre|tire|(^|[^a-z])rim/i],
   wheelNodes: null,
   straighten: [],
-  bodyNode: null,
-  wheelExclude: [/caliper|brake.?pad/i],
+  wheelExclude: [/caliper|brake.?pad|steering|spare/i],
   headlights: [/head.?(light|lamp)|front.?light/i],
   taillights: [/tail.?(light|lamp)|rear.?light|brake.?light/i],
   paint: [/paint|body.?colou?r|bodywork|car.?body/i],
@@ -140,18 +138,25 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
   body.name = 'car-body';
   const norm = new THREE.Group();
   norm.name = 'car-model';
-  root.add(body);
-  body.add(norm);
+  root.add(body, norm);
   norm.add(model);
 
   const box = new THREE.Box3();
+  const full = new THREE.Box3();
   const tmpBox = new THREE.Box3();
   const size = new THREE.Vector3();
   const centre = new THREE.Vector3();
   const tmp = new THREE.Vector3();
   const measure = (): void => {
     root.updateMatrixWorld(true);
-    box.setFromObject(norm, true); // precise: rotated child nodes would skew a loose box
+    // Precise boxes: rotated child nodes would skew loose ones. Size and centre come from the paint
+    // meshes (aerials and stray parts distort the full box); the full box only finds the ground.
+    full.setFromObject(norm, true);
+    if (paintMeshes.length === 0) box.copy(full);
+    else {
+      box.makeEmpty();
+      for (const m of paintMeshes) box.union(tmpBox.setFromObject(m, true));
+    }
     box.getSize(size);
     box.getCenter(centre);
   };
@@ -179,7 +184,7 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
     measure();
   }
   if (map.recentre) {
-    norm.position.set(-centre.x, -box.min.y, -centre.z);
+    norm.position.set(norm.position.x - centre.x, norm.position.y - full.min.y, norm.position.z - centre.z);
     measure();
   }
 
@@ -258,8 +263,9 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
   }
   for (const mesh of glassMeshes) mesh.castShadow = false;
 
-  const bodyNode = map.bodyNode ? model.getObjectByName(map.bodyNode) : undefined;
-  if (map.bodyNode && !bodyNode) console.warn(`[car] body node "${map.bodyNode}" not found; using the whole model`);
+  // `body` = the paint meshes and nothing else (contract rev. 2). They keep their world transform.
+  root.updateMatrixWorld(true);
+  for (const mesh of paintMeshes) body.attach(mesh);
 
-  return { root, body: bodyNode ?? body, wheels, headlights, taillights, paintColor, extras };
+  return { root, body, wheels, headlights, taillights, paintColor, extras };
 }
