@@ -7,7 +7,7 @@ import type { CameraRig, CarHandle } from '../types';
 import { bus } from '../shared/bus';
 import { scrollState } from '../shared/scroll';
 import { onFrame } from '../shared/ticker';
-import { reducedMotion } from '../shared/env';
+import { isMobile, reducedMotion } from '../shared/env';
 
 gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
 
@@ -43,8 +43,17 @@ const VELOCITY_NORM = 2800; // px/s that maps to |velocity| = 1
 const VELOCITY_DAMP = 7; // 1/s
 const WHEEL_MAX_SPIN = 16; // rad/s at |velocity| = 1
 const WHEEL_INERTIA = 2.2; // 1/s, lower = heavier
-const REF_ASPECT = 1.5; // poses are composed for this aspect or wider
+const REF_ASPECT = 1.5; // poses are composed for a clear window of this aspect or wider
 const MAX_FIT_SCALE = 2.2;
+/** CONTRACT rev 2 item 8: wide landscape viewports keep copy in the left 38 %, car centred at 69 % of the width. */
+const WIDE_MIN_WIDTH = 900;
+const WIDE_CAR_REGION = 0.62; // fraction of the width the car owns
+const WIDE_VIEW_SHIFT_X = -0.19; // view offset, fraction of width (0.5 -> 0.69)
+/** Otherwise copy takes the bottom 40 % and the car is centred in the top 60 %. */
+const NARROW_CAR_REGION = 0.6; // fraction of the height the car owns
+const NARROW_VIEW_SHIFT_Y = 0.2; // view offset, fraction of height (0.5 -> 0.3)
+/** A shot counts as entered once the smoothed camera is this far (in shot units) from the previous one. */
+const SECTION_ARRIVE = 0.7;
 const DRIFT_X = 0.012; // fraction of camera distance
 const DRIFT_Y = 0.008;
 const PARALLAX_X = 0.05;
@@ -77,21 +86,22 @@ function pose(azDeg: number, elDeg: number, r: number, tx: number, ty: number, t
 /** Start (a) and end (b) pose of each shot's held beat, derived from the car's bounding box. */
 function buildPoses(car: CarHandle): { a: Pose[]; b: Pose[] } {
   car.root.updateWorldMatrix(true, true);
-  const box = new THREE.Box3().setFromObject(car.root);
-  const size = new THREE.Vector3(4.5, 1.3, 1.85);
+  // Measure the paint meshes only (CONTRACT rev 2 item 1): antenna and stray parts distort the root box.
+  const box = new THREE.Box3().setFromObject(car.body);
+  if (box.isEmpty()) box.setFromObject(car.root);
+  const dims = new THREE.Vector3(1.85, 1.3, 4.5);
   const c = new THREE.Vector3(0, 0.65, 0);
   if (!box.isEmpty()) {
-    box.getSize(size);
+    box.getSize(dims);
     box.getCenter(c);
-    // Box3 size is (x, y, z) = (width, height, length); reorder to (L, H, W) below.
-    size.set(Math.max(size.z, 0.5), Math.max(size.y, 0.2), Math.max(size.x, 0.2));
   }
-  const L = size.x;
-  const H = size.y;
-  const W = size.z;
-  const floor = c.y - H / 2;
+  // Tyres rest on y = 0 by contract; the bodywork does not reach the floor, so height is taken to the roof.
+  const floor = 0;
+  const L = Math.max(dims.z, 0.5);
+  const W = Math.max(dims.x, 0.2);
+  const H = Math.max(box.isEmpty() ? dims.y : box.max.y, 0.2);
 
-  // Front wheel on the +X side (the side the camera travels down). Fall back to a proportional guess.
+  // Front-left wheel (+X, the side the camera travels down). Fall back to a proportional guess.
   const wheel = new THREE.Vector3(c.x + W * 0.43, floor + H * 0.26, c.z + L * 0.3);
   let wheelDia = H * 0.5;
   const wBox = new THREE.Box3();
@@ -109,17 +119,17 @@ function buildPoses(car: CarHandle): { a: Pose[]; b: Pose[] } {
   const midY = floor + H * 0.45;
   const a: Pose[] = [
     pose(30, 8, L * 1.4, c.x, midY, c.z, 34, 1), // hero: 3/4 front
-    pose(90, 4, L * 0.95, c.x, floor + H * 0.42, c.z - L * 0.2, 30, 0.5), // profile: dolly start (rear)
+    pose(90, 4, L * 1.15, c.x, floor + H * 0.42, c.z - L * 0.18, 30, 1), // profile: dolly start, whole car in frame
     pose(60, 5, wheelDia * 2.9, wheel.x, wheel.y, wheel.z, 28, 0.3), // wheel: low close-up
-    pose(148, 15, L * 0.9, c.x, floor + H * 0.7, c.z - L * 0.38, 32, 0.8), // rear 3/4 on the ducktail
+    pose(150, 20, L * 0.86, c.x, floor + H * 0.62, c.z - L * 0.34, 32, 0.8), // rear 3/4 down onto the deck and spoiler
     pose(200, 78, L * 2.0, c.x, floor + H * 0.5, c.z, 36, 0.5), // top-down orbit
     pose(326, 10, L * 2.0, c.x, midY, c.z, 36, 0.6), // finale: wide
   ];
   const b: Pose[] = [
     pose(36, 8, L * 1.32, c.x, midY, c.z, 34, 1),
-    pose(90, 4, L * 0.95, c.x, floor + H * 0.42, c.z + L * 0.2, 30, 0.5), // dolly end (front)
+    pose(90, 4, L * 1.15, c.x, floor + H * 0.42, c.z - L * 0.04, 30, 1), // dolly end: tail just inside the frame edge
     pose(68, 5, wheelDia * 2.65, wheel.x, wheel.y, wheel.z, 28, 0.3),
-    pose(156, 15, L * 0.84, c.x, floor + H * 0.7, c.z - L * 0.38, 32, 0.8),
+    pose(158, 20, L * 0.8, c.x, floor + H * 0.62, c.z - L * 0.34, 32, 0.8),
     pose(230, 78, L * 2.0, c.x, floor + H * 0.5, c.z, 36, 0.5),
     pose(334, 12, L * 2.4, c.x, midY, c.z, 36, 0.6), // pull-back
   ];
@@ -212,8 +222,17 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
   let disposed = false;
   let lastSection = -1;
 
-  function updateSection(progress: number): void {
-    const index = Math.max(0, Math.min(LAST, Math.floor(warp(progress) + 0.5)));
+  /**
+   * Active shot from the SMOOTHED timeline time (CONTRACT rev 2 item 9), with hysteresis so the event fires
+   * as the camera arrives rather than half-way through the move.
+   */
+  function updateSection(u: number): void {
+    let index = lastSection;
+    if (index < 0) index = Math.floor(u + 0.5);
+    else if (u > index + SECTION_ARRIVE) index = Math.floor(u + 1 - SECTION_ARRIVE);
+    else if (u < index - SECTION_ARRIVE) index = Math.ceil(u - 1 + SECTION_ARRIVE);
+    if (index < 0) index = 0;
+    else if (index > LAST) index = LAST;
     scrollState.section = index;
     if (ready && index !== lastSection) {
       lastSection = index;
@@ -231,11 +250,9 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
       onRefresh: (self) => {
         measure();
         scrollState.progress = self.progress;
-        updateSection(self.progress);
       },
       onUpdate: (self) => {
         scrollState.progress = self.progress;
-        updateSection(self.progress);
       },
     });
     measure();
@@ -244,10 +261,8 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
   /* ---- intro: hold the hero pose, slow push-in, scroll ignored until intro:done ---- */
 
   const intro = { push: 1, gate: 0 };
-  if (FEATURES.introPush && !reducedMotion) {
-    intro.push = 1.12;
-    gsap.to(intro, { push: 1.04, duration: 9, ease: 'power1.out' });
-  }
+  const pushOn = FEATURES.introPush && !reducedMotion;
+  if (pushOn) intro.push = 1.12;
 
   /* ---- mouse parallax ---- */
 
@@ -273,6 +288,8 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
   let lastScrollY = window.scrollY;
   let wheelSpeed = 0;
   let lastU = -1;
+  let viewX = 0;
+  let viewY = 0;
 
   function frame(dt: number, elapsed: number): void {
     // Scroll velocity: normalised, smoothed, decays to 0 when the page stops moving.
@@ -304,10 +321,25 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
       lastU = u;
     }
 
-    // Narrow viewports: pull back along the view axis so the car stays in frame.
+    updateSection(u);
+
+    // Framing rule: shift the projection so the car sits clear of the copy block, then pull back along the
+    // view axis so it still fits the part of the viewport it owns. Read every frame, so resize needs no listener.
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const wide = vw >= WIDE_MIN_WIDTH && vw >= vh;
+    const shiftX = wide ? WIDE_VIEW_SHIFT_X : 0;
+    const shiftY = wide ? 0 : NARROW_VIEW_SHIFT_Y;
+    if (shiftX !== viewX || shiftY !== viewY) {
+      viewX = shiftX;
+      viewY = shiftY;
+      camera.setViewOffset(1, 1, shiftX, shiftY, 1, 1); // normalised, so it survives the scene's own resize
+    }
     const aspect = camera.aspect > 0 ? camera.aspect : REF_ASPECT;
-    let fitScale = aspect < REF_ASPECT ? REF_ASPECT / aspect : 1;
-    if (fitScale > MAX_FIT_SCALE) fitScale = MAX_FIT_SCALE;
+    let fitScale = REF_ASPECT / (aspect * (wide ? WIDE_CAR_REGION : 1));
+    if (!wide && fitScale < 1 / NARROW_CAR_REGION) fitScale = 1 / NARROW_CAR_REGION;
+    if (fitScale < 1) fitScale = 1;
+    else if (fitScale > MAX_FIT_SCALE) fitScale = MAX_FIT_SCALE;
     fitScale = 1 + (fitScale - 1) * base.fit;
 
     const az = base.az + creep * u;
@@ -368,7 +400,7 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
     }
     const screens = Math.abs(y - window.scrollY) / Math.max(1, window.innerHeight);
     gsap.to(window, {
-      scrollTo: { y, autoKill: true },
+      scrollTo: { y, autoKill: !isMobile }, // momentum scrolling on touch would cancel the jump
       duration: Math.min(2.4, 0.7 + screens * 0.45),
       ease: 'power2.inOut',
       overwrite: true,
@@ -391,10 +423,13 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
       gsap.to(intro, { gate: 1, duration: 1.2, ease: 'power2.inOut' });
     }
   });
+  // The push-in starts when the loader is gone, so none of it is spent out of sight.
+  const offLoader = bus.on('loader:hidden', () => {
+    if (pushOn && !introDone) gsap.to(intro, { push: 1.04, duration: 9, ease: 'power1.out' });
+  });
   const offLoad = bus.on('load:done', () => {
-    ready = true;
     ScrollTrigger.refresh();
-    updateSection(scrollState.progress); // emits section:enter for the starting shot
+    ready = true; // the next frame emits section:enter for the starting shot
   });
   if (document.fonts) {
     void document.fonts.ready.then(() => {
@@ -411,6 +446,8 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
       offNav();
       offIntro();
       offLoad();
+      offLoader();
+      camera.clearViewOffset();
       if (parallaxOn) window.removeEventListener('pointermove', onPointerMove);
       gsap.killTweensOf(window);
       gsap.killTweensOf(intro);
