@@ -23,12 +23,11 @@
 
 html {
   background: var(--bg);
-  scrollbar-width: none; /* the progress bar stands in for the scrollbar */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(243, 242, 238, 0.22) transparent;
+  scrollbar-gutter: stable; /* no width jump when the scroll lock is released */
   scroll-behavior: auto; /* camera drives nav:goto with GSAP ScrollToPlugin; never set smooth here */
   -webkit-text-size-adjust: 100%;
-}
-html::-webkit-scrollbar {
-  display: none;
 }
 
 body {
@@ -47,6 +46,8 @@ body {
 html.is-locked,
 html.is-locked body {
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none; /* with the touchmove guard in index.ts, this holds the lock on iOS too */
 }
 
 h1,
@@ -108,7 +109,7 @@ button {
 }
 
 .display {
-  font-size: clamp(6rem, 17vw, 16rem);
+  font-size: clamp(4rem, min(26vw, 14svh), 11rem);
   font-weight: 300;
   line-height: 0.82;
   letter-spacing: -0.06em;
@@ -117,11 +118,11 @@ button {
 }
 
 .title {
-  font-size: clamp(2.25rem, 5.4vw, 5.5rem);
+  font-size: clamp(1.6rem, min(7.5vw, 5svh), 3.25rem);
   font-weight: 300;
   line-height: 1;
   letter-spacing: -0.035em;
-  margin: 0.5em 0 0.45em;
+  margin: 0.45em 0 0.4em;
   text-wrap: balance;
 }
 
@@ -368,41 +369,46 @@ html.is-ready .dots {
   height: 100vh;
   height: 100svh;
   display: grid;
-  padding: var(--pad-y) var(--pad);
-  padding-right: max(var(--pad), 56px);
+  padding: 0 max(var(--pad), 44px) clamp(18px, 3.5svh, 40px) var(--pad);
+}
+
+/*
+ * Framing rule (CONTRACT Revision 2, item 8).
+ * Default (narrow or portrait): copy lives in the bottom 40 %, the camera frames the car in the top 60 %.
+ * Wide landscape (>= 900 px): copy lives in the left 38 %, the car is framed in the right 62 %. See the media query.
+ * Either way a soft scrim sits behind the copy, because the profile dolly may run the car underneath it.
+ */
+.shot__pin::before {
+  content: '';
+  position: absolute;
+  inset: 42% 0 0 0;
+  background: linear-gradient(to top, rgba(5, 5, 6, 0.94) 30%, rgba(5, 5, 6, 0.6) 62%, rgba(5, 5, 6, 0));
+  opacity: 0;
+  transition: opacity 0.5s ease;
+  pointer-events: none;
+}
+.shot.is-in .shot__pin::before {
+  opacity: 1;
+  transition: opacity 1.2s ease;
 }
 
 .shot__copy {
+  position: relative;
   align-self: end;
   justify-self: start;
-  width: min(100%, 30rem);
+  width: min(100%, 34rem);
 }
-.shot__copy a,
-.shot__copy button {
+/* Copy is selectable and its controls clickable, but only inside the copy block and only while it is shown. */
+.shot.is-in .shot__copy > * {
   pointer-events: auto;
+  -webkit-user-select: text;
+  user-select: text;
 }
-
-/* Text sits to one side of the car, a different side per shot. */
 #shot-hero .shot__copy {
-  width: auto;
-}
-#shot-profile .shot__copy {
-  align-self: start;
-}
-#shot-wheel .shot__copy {
-  align-self: center;
-  justify-self: end;
-}
-#shot-top .shot__copy {
-  align-self: center;
-}
-#shot-finale .shot__copy {
-  justify-self: center;
-  width: min(100%, 38rem);
-  text-align: center;
+  padding-bottom: 3.25rem; /* room for the scroll hint */
 }
 #shot-finale .lede {
-  margin: 2.2rem auto 0;
+  margin-top: 1.4rem;
   max-width: 34ch;
   color: var(--muted);
 }
@@ -716,6 +722,9 @@ html.has-split .shot__copy > [data-split] {
 html.has-cursor .cursor {
   display: block;
 }
+html:not(.has-cursor) .cursor {
+  display: none;
+}
 .cursor.is-visible {
   opacity: 1;
 }
@@ -757,70 +766,48 @@ html.has-cursor .cursor {
 .cursor.is-down .cursor__ring i {
   transform: scale(0.8);
 }
+/* `has-cursor` is only present while the custom cursor is actually being drawn (see index.ts). */
 html.has-cursor,
 html.has-cursor * {
   cursor: none !important;
 }
 
-/* ------------------------------------------------------------------ small screens */
+/* ------------------------------------------------------------------ narrow or portrait: bottom 40 % */
 
-@media (max-width: 760px) {
-  :root {
-    --pad-y: clamp(64px, 9vh, 96px);
-  }
+@media not ((min-width: 900px) and (orientation: landscape)) {
   .masthead__note {
     display: none;
   }
-  .shot__pin {
-    padding-right: 44px;
-  }
-  /* The car keeps the upper half; copy settles at the bottom over a soft scrim. */
-  .shot__pin::before {
-    content: '';
-    position: absolute;
-    inset: 30% 0 0 0;
-    background: linear-gradient(to top, rgba(5, 5, 6, 0.92) 25%, rgba(5, 5, 6, 0));
-    opacity: 0;
-    transition: opacity 0.5s ease;
-    pointer-events: none;
-  }
-  .shot.is-in .shot__pin::before {
-    opacity: 1;
-    transition: opacity 1.2s ease;
-  }
-  .shot__copy,
-  #shot-profile .shot__copy,
-  #shot-wheel .shot__copy,
-  #shot-top .shot__copy {
-    position: relative;
-    align-self: end;
-    justify-self: start;
-  }
-  #shot-finale .shot__pin {
-    padding-right: var(--pad);
-  }
-  #shot-finale .shot__copy {
-    justify-self: center;
-  }
-  #shot-hero .shot__copy {
-    padding-bottom: 3.5rem;
-  }
-  .title {
-    margin: 0.45em 0 0.4em;
+  .body {
+    font-size: 0.92rem;
+    line-height: 1.5;
   }
   .facts,
   .specs {
-    margin-top: 1.4rem;
+    margin-top: 1.1rem;
   }
   .facts li {
-    padding: 0.65rem 0;
+    padding: 0.5rem 0;
     font-size: 0.82rem;
   }
   .spec {
-    padding: 0.7rem 0 0.9rem;
+    padding: 0.6rem 0 0.75rem;
+  }
+  .spec dd {
+    margin-top: 0.35rem;
+  }
+  .spec__num {
+    font-size: clamp(1.6rem, min(8vw, 4.4svh), 2.6rem);
   }
   .fineprint {
-    margin-top: 0.6rem;
+    margin-top: 0.4rem;
+  }
+  .paint {
+    justify-items: start;
+    gap: 0.5rem;
+  }
+  .paint__swatches {
+    margin-left: -10px;
   }
   .dots {
     right: 2px;
@@ -829,17 +816,118 @@ html.has-cursor * {
     display: none;
   }
 }
-
-@media (max-height: 560px) {
-  .title {
-    font-size: clamp(1.8rem, 7vh, 3rem);
+/* Not enough height for everything in 40 %: the headline and the numbers stay, the paragraph goes. */
+@media not ((min-width: 900px) and (orientation: landscape)) {
+  @media (max-height: 880px) {
+    #shot-top .body {
+      display: none;
+    }
   }
+  @media (orientation: landscape) and (max-height: 760px) {
+    .facts {
+      display: none;
+    }
+  }
+  @media (min-width: 560px) {
+    .specs {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      max-width: none;
+    }
+  }
+  @media (max-height: 560px) {
+    .body,
+    .facts,
+    .fineprint,
+    .scroll-hint,
+    #shot-finale .lede,
+    #shot-finale .label {
+      display: none;
+    }
+    #shot-hero .shot__copy {
+      padding-bottom: 0;
+    }
+    .display {
+      margin: 0.08em 0 0.1em -0.05em;
+    }
+    .lede {
+      font-size: 0.9rem;
+      max-width: none;
+    }
+    .title {
+      margin: 0.3em 0 0.25em;
+    }
+    .specs {
+      margin-top: 0.4rem;
+    }
+    .spec {
+      padding: 0.4rem 0 0;
+    }
+    .spec dd {
+      margin-top: 0.1rem;
+    }
+    .paint {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+    }
+    .swatch {
+      width: 40px;
+      height: 40px;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ wide landscape: left 38 % */
+
+@media (min-width: 900px) and (orientation: landscape) {
   .display {
-    font-size: clamp(5rem, 42vh, 12rem);
+    font-size: clamp(6rem, min(16vw, 30svh), 16rem);
+  }
+  .title {
+    font-size: clamp(2rem, min(3.5vw, 8svh), 4.25rem);
+    margin: 0.5em 0 0.45em;
+  }
+  .shot__pin {
+    padding: var(--pad-y) var(--pad);
+  }
+  .shot__pin::before {
+    inset: 0 50% 0 0;
+    background: linear-gradient(to right, rgba(5, 5, 6, 0.86), rgba(5, 5, 6, 0.62) 55%, rgba(5, 5, 6, 0));
+  }
+  .shot__copy {
+    align-self: center;
+    width: min(30rem, calc(38vw - var(--pad)));
+  }
+  #shot-hero .shot__copy,
+  #shot-rear .shot__copy {
+    align-self: end;
+  }
+  #shot-hero .shot__copy {
+    padding-bottom: 0;
+  }
+  .paint {
+    justify-items: start;
+  }
+  .paint__swatches {
+    margin-left: -10px;
+  }
+  #shot-finale .lede {
+    margin-top: 2rem;
+  }
+}
+@media (min-width: 900px) and (orientation: landscape) and (max-height: 700px) {
+  :root {
+    --pad-y: 64px;
   }
   .facts,
-  .fineprint {
+  #shot-top .body {
     display: none;
+  }
+  .specs {
+    margin-top: 1rem;
+  }
+  .spec {
+    padding: 0.6rem 0 0.8rem;
   }
 }
 

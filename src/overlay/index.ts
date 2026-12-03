@@ -123,13 +123,27 @@ export function initOverlay(): OverlayHandle {
   };
 
   // ---------------------------------------------------------------- page state
-  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  const prevScrollRestoration: ScrollRestoration | null = 'scrollRestoration' in history ? history.scrollRestoration : null;
+  if (prevScrollRestoration !== null) history.scrollRestoration = 'manual';
   window.scrollTo(0, 0);
   root.classList.add('is-locked');
   root.classList.toggle('is-reduced', reducedMotion);
 
   let introDone = false;
   let introTimer = 0;
+
+  // `overflow: hidden` alone does not always stop touch scrolling on iOS Safari; this does.
+  const blockTouch = (e: Event): void => {
+    if (!introDone && e.cancelable) e.preventDefault();
+  };
+  window.addEventListener('touchmove', blockTouch, { passive: false });
+  let touchBlocked = true;
+  const releaseTouch = (): void => {
+    if (!touchBlocked) return;
+    touchBlocked = false;
+    window.removeEventListener('touchmove', blockTouch);
+  };
+  cleanups.push(releaseTouch);
 
   // ---------------------------------------------------------------- sections
   const shots: Shot[] = [];
@@ -278,6 +292,7 @@ export function initOverlay(): OverlayHandle {
     if (introDone || disposed) return;
     introDone = true;
     window.clearTimeout(introTimer);
+    releaseTouch();
     root.classList.remove('is-locked');
     root.classList.add('is-ready');
     if (shots[0] && copyOnScreen(shots[0])) reveal(0);
@@ -467,8 +482,19 @@ export function initOverlay(): OverlayHandle {
   let cursorHot = false;
   let ringForce = false;
 
+  // The native cursor is hidden (html.has-cursor) only while frames are really drawing the custom one.
+  let cursorLive = false;
+  let lastFrameAt = 0;
+  const setCursorLive = (on: boolean): void => {
+    if (on === cursorLive) return;
+    cursorLive = on;
+    root.classList.toggle('has-cursor', on);
+  };
   if (cursorOn && cursorEl) {
-    root.classList.add('has-cursor');
+    const watchdog = window.setInterval(() => {
+      if (cursorLive && performance.now() - lastFrameAt > 400) setCursorLive(false);
+    }, 400);
+    cleanups.push(() => window.clearInterval(watchdog));
     listen(
       window,
       'pointermove',
@@ -504,6 +530,7 @@ export function initOverlay(): OverlayHandle {
     listen(root, 'pointerleave', () => {
       cursorSeen = false;
       cursorEl.classList.remove('is-visible');
+      setCursorLive(false);
     });
     listen(window, 'pointerdown', () => cursorEl.classList.add('is-down'), { passive: true });
     listen(window, 'pointerup', () => cursorEl.classList.remove('is-down'), { passive: true });
@@ -513,6 +540,8 @@ export function initOverlay(): OverlayHandle {
     frameSeen = true;
     if (bar) applyBar(scrollState.progress > 0 ? scrollState.progress : domProgress);
     if (!cursorOn || !cursorSeen) return;
+    lastFrameAt = performance.now();
+    if (!cursorLive) setCursorLive(true);
     if (mx !== dotX || my !== dotY) {
       dotX = mx;
       dotY = my;
@@ -565,6 +594,8 @@ export function initOverlay(): OverlayHandle {
       splitRestores.length = 0;
       cursorEl?.classList.remove('is-visible', 'is-hot', 'is-down');
       root.classList.remove('is-locked', 'is-ready', 'is-reduced', 'has-cursor', 'has-split');
+      cursorLive = false;
+      if (prevScrollRestoration !== null) history.scrollRestoration = prevScrollRestoration;
       car = null;
       pendingPaint = null;
     },
