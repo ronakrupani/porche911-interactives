@@ -94,7 +94,10 @@ export function initFx(ctx: SceneContext, car: CarHandle): FxHandle {
     if (!introDone) return;
     if (switches.lightSweep && sweep) sweep.trigger();
     if (switches.floorRipple) ripple.pulse(0, 0);
-    if (switches.headlightPulse) lighting.pulse();
+    if (switches.headlightPulse) {
+      lighting.pulse();
+      bus.emit('fx:cue', { name: 'pulse' });
+    }
   });
 
   const offFrame = onFrame((dt, elapsed) => {

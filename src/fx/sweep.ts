@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import type { CarHandle } from '../types';
+import { bus } from '../shared/bus';
 
 export interface Sweep {
-  /** Start a pass, nose to tail. Ignored while one is already running. */
+  /** Start a pass, nose to tail, and emit the `sweep` sound cue. Ignored while one is already running. */
   trigger(): void;
   update(dt: number): void;
   setEnabled(on: boolean): void;
@@ -135,13 +136,21 @@ export function createSweep(scene: THREE.Scene, car: CarHandle): Sweep {
     uniforms.uStrength.value = 0;
   }
 
-  function trigger(): void {
-    if (!enabled || active || shells.length === 0) return;
+  /** Returns true if a pass actually started. */
+  function begin(): boolean {
+    if (!enabled || active || shells.length === 0) return false;
     active = true;
     t = 0;
     idle = 0;
     syncShells();
     group.visible = true;
+    return true;
+  }
+
+  // Requested passes (section change, end of intro) carry a sound cue. The idle passes that
+  // repeat every few seconds stay silent: a whoosh on a timer would be wearing.
+  function trigger(): void {
+    if (begin()) bus.emit('fx:cue', { name: 'sweep' });
   }
 
   return {
@@ -151,7 +160,7 @@ export function createSweep(scene: THREE.Scene, car: CarHandle): Sweep {
       if (!enabled) return;
       if (!active) {
         idle += dt;
-        if (idle >= IDLE_INTERVAL) trigger();
+        if (idle >= IDLE_INTERVAL) begin();
         return;
       }
       t += dt / DURATION;
