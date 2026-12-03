@@ -25,6 +25,10 @@ export interface EngineSources {
 }
 
 const TC = 0.06;
+const IDLE_RATE = 1.25;
+const IDLE_RATE_SPAN = 1.35;
+/** Engine level at idle, as a fraction of its level at full revs. */
+const IDLE_LEVEL = 0.45;
 
 function bufferLayer(
   ctx: BaseAudioContext,
@@ -168,20 +172,26 @@ export function createEngine(
   fade.gain.linearRampToValueAtTime(1, fadeAt + 0.45);
   fade.connect(dest);
   const level = ctx.createGain();
-  level.gain.value = 0.5;
+  level.gain.value = IDLE_LEVEL;
   level.connect(fade);
 
   // A flat-six fires three times per revolution: about 45 Hz at a 900 rpm idle.
+  // With a real idle loop the revs are carried mainly by its playbackRate. The supplied idle is
+  // a flat-four firing at about 40 Hz: 1.25x puts it near a flat-six idle, 2.6x near the top.
   const idle = sources.idle
-    ? bufferLayer(ctx, level, sources.idle, sources.idleGain, 1, 0.55)
+    ? bufferLayer(ctx, level, sources.idle, sources.idleGain, IDLE_RATE, IDLE_RATE_SPAN)
     : synthLayer(ctx, level, noise, 0.34, 45, 62, 240, 900);
-  const rev = sources.revLoop
+  // Rev layer: a real loop if there is one; a synth only next to a synth idle. A real idle with
+  // no rev loop stands alone (a synth layered on a recording sounds like two different cars).
+  const rev: Layer | null = sources.revLoop
     ? bufferLayer(ctx, level, sources.revLoop, sources.revGain, 0.82, 0.4)
-    : synthLayer(ctx, level, noise, 0.3, 88, 96, 700, 2200);
+    : sources.idle
+      ? null
+      : synthLayer(ctx, level, noise, 0.3, 88, 96, 700, 2200);
   idle.voice.out.gain.value = 1;
 
   const idleMix = idle.voice.out.gain;
-  const revMix = rev.voice.out.gain;
+  const revMix = rev ? rev.voice.out.gain : null;
   const levelGain = level.gain;
   let last = -1;
   let stopped = false;
@@ -199,10 +209,12 @@ export function createEngine(
       x = x < 0 ? 0 : x > 1 ? 1 : x;
       x = x * x * (3 - 2 * x);
       idle.tune(rpm, now, TC);
-      rev.tune(rpm, now, TC);
-      idleMix.setTargetAtTime(1 - x * 0.85, now, TC);
-      revMix.setTargetAtTime(x, now, TC);
-      levelGain.setTargetAtTime(0.5 + rpm * 0.5, now, TC);
+      if (rev && revMix) {
+        rev.tune(rpm, now, TC);
+        idleMix.setTargetAtTime(1 - x * 0.85, now, TC);
+        revMix.setTargetAtTime(x, now, TC);
+      }
+      levelGain.setTargetAtTime(IDLE_LEVEL + rpm * (1 - IDLE_LEVEL), now, TC);
     },
     stop(fadeOut = 0.25) {
       if (stopped) return;
@@ -212,7 +224,7 @@ export function createEngine(
       fade.gain.setValueAtTime(fade.gain.value, now);
       fade.gain.linearRampToValueAtTime(0, now + fadeOut);
       idle.voice.stop(fadeOut);
-      rev.voice.stop(fadeOut);
+      rev?.voice.stop(fadeOut);
       setTimeout(() => {
         level.disconnect();
         fade.disconnect();

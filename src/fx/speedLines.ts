@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { scrollState } from '../shared/scroll';
+import { revState } from '../shared/rev';
 import { isMobile } from '../shared/env';
 
 export interface SpeedLines {
@@ -117,7 +118,11 @@ export function createSpeedLines(scene: THREE.Scene): SpeedLines {
   return {
     update(dt) {
       if (!enabled) return;
-      const v = scrollState.velocity;
+      // Driven by scroll speed or by the hold-to-rev control, whichever is stronger.
+      // Revving always reads as driving forward.
+      let v = scrollState.velocity;
+      const rev = revState.amount;
+      if (rev > (v < 0 ? -v : v)) v = rev;
       const speed = Math.min(1, Math.abs(v));
       // Ramp: nothing at rest, full by ~60 % of top scroll speed.
       let k = (speed - 0.04) / 0.56;

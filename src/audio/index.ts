@@ -2,6 +2,7 @@ import { SOUND_KEYS, type AudioHandle, type SoundEntry, type SoundKey, type Soun
 import { bus } from '../shared/bus';
 import { onFrame } from '../shared/ticker';
 import { scrollState } from '../shared/scroll';
+import { revState } from '../shared/rev';
 import { createEngine, type Engine } from './engine';
 import {
   SYNTH_IGNITION_SECONDS,
@@ -25,8 +26,11 @@ const FADE_OFF = 0.25;
 const HUM_LEVEL = 0.05;
 const WHOOSH_GAP = 0.5;
 /** A one-shot rev-up file is fired when rpm climbs through this, at most once per cooldown. */
-const REV_SHOT_AT = 0.55;
-const REV_SHOT_COOLDOWN = 2.5;
+const REV_SHOT_AT = 0.6;
+const REV_SHOT_COOLDOWN = 4;
+/** Shortest gap between two presses of the rev control that each get their own rev-up. */
+const REV_SHOT_GAP = 0.5;
+const REV_SHOT_LEVEL = 0.7;
 
 type Ctor = typeof AudioContext;
 
@@ -104,6 +108,9 @@ export function initAudio(): AudioHandle {
   let lastWhoosh = -10;
   let lastRevShot = -10;
   let revArmed = true;
+  let wasHeld = false;
+  let revShot: AudioBufferSourceNode | null = null;
+  let revShotGain: GainNode | null = null;
 
   function gainOf(key: SoundKey): number {
     const g = manifest[key]?.gain;
@@ -186,7 +193,8 @@ export function initAudio(): AudioHandle {
       const file = buffers.ignition;
       if (file && playFile('ignition', 1)) {
         // The file holds starter + catch; bring the loop in under its tail.
-        delay = Math.min(Math.max(file.duration - 0.5, 0.2), 2.5);
+        // The supplied clip fades out over its last 0.8 s; overlap the loop with that.
+        delay = Math.min(Math.max(file.duration - 0.8, 0.2), 3);
       } else {
         synthIgnition(ctx, master, noise, 0.8);
         delay = SYNTH_IGNITION_SECONDS;
@@ -333,6 +341,51 @@ export function initAudio(): AudioHandle {
     if (introDone) play('uiTick');
   });
 
+  /** Starts the one-shot rev-up over the idle. Kept so a release can cut it short. */
+  function startRevShot(): void {
+    const buffer = buffers.engineRev;
+    if (!ctx || !master || !buffer || manifest.engineRev?.loop) return;
+    try {
+      stopRevShot(0.15);
+      const t = ctx.currentTime;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(REV_SHOT_LEVEL * gainOf('engineRev'), t + 0.08);
+      g.connect(master);
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(g);
+      src.onended = () => {
+        g.disconnect();
+        if (revShot === src) {
+          revShot = null;
+          revShotGain = null;
+        }
+      };
+      src.start(t);
+      revShot = src;
+      revShotGain = g;
+      lastRevShot = t;
+    } catch {
+      /* silence */
+    }
+  }
+
+  function stopRevShot(fade: number): void {
+    if (!ctx || !revShot || !revShotGain) return;
+    const t = ctx.currentTime;
+    try {
+      revShotGain.gain.cancelScheduledValues(t);
+      revShotGain.gain.setValueAtTime(revShotGain.gain.value, t);
+      revShotGain.gain.linearRampToValueAtTime(0, t + fade);
+      revShot.stop(t + fade + 0.05);
+    } catch {
+      /* already stopped */
+    }
+    revShot = null;
+    revShotGain = null;
+  }
+
   const offFrame = onFrame((dt) => {
     if (!enabled || !engine || !ctx) return;
     const now = ctx.currentTime;
@@ -340,24 +393,34 @@ export function initAudio(): AudioHandle {
       catchAt = 0;
       blip = 0.5;
     }
-    let target = scrollState.velocity;
-    if (target < 0) target = -target;
-    if (target > 1) target = 1;
-    // Inertia: revs climb quickly and fall away slowly.
-    const k = 1 - Math.exp(-dt * (target > rpm ? 5 : 1.5));
-    rpm += (target - rpm) * k;
+    let scroll = scrollState.velocity;
+    if (scroll < 0) scroll = -scroll;
+    if (scroll > 1) scroll = 1;
+    let rev = revState.amount;
+    if (rev < 0) rev = 0;
+    if (rev > 1) rev = 1;
+    const byRev = rev > scroll;
+    const target = byRev ? rev : scroll;
+    // Inertia: revs climb quickly and fall away slowly. The rev control is a throttle, so it
+    // answers much more sharply than scrolling does.
+    const rate = target > rpm ? (byRev ? 14 : 5) : revState.held || byRev ? 5 : 1.5;
+    rpm += (target - rpm) * (1 - Math.exp(-dt * rate));
     blip *= Math.exp(-dt * 2.2);
     if (blip < 0.001) blip = 0;
     let out = rpm + blip;
     if (out > 1) out = 1;
     engine.setRpm(out);
 
-    // A rev-up that is a one-shot file (not a loop) fires as the revs climb through the threshold.
-    if (rpm < REV_SHOT_AT - 0.15) revArmed = true;
-    else if (revArmed && rpm > REV_SHOT_AT && now - lastRevShot > REV_SHOT_COOLDOWN) {
+    // The one-shot rev-up is layered over the idle on a press of the rev control and when
+    // scrolling gets fast. These are edges, not per-frame work.
+    const held = revState.held;
+    if (held && !wasHeld && now - lastRevShot > REV_SHOT_GAP) startRevShot();
+    else if (!held && wasHeld) stopRevShot(0.45);
+    wasHeld = held;
+    if (scroll < REV_SHOT_AT - 0.15) revArmed = true;
+    else if (revArmed && !held && scroll > REV_SHOT_AT && now - lastRevShot > REV_SHOT_COOLDOWN) {
       revArmed = false;
-      lastRevShot = now;
-      if (buffers.engineRev && !manifest.engineRev?.loop) playFile('engineRev', 0.8);
+      startRevShot();
     }
   });
 
@@ -390,6 +453,7 @@ export function initAudio(): AudioHandle {
       offFrame();
       document.removeEventListener('visibilitychange', onVisibility);
       try {
+        stopRevShot(0);
         hum?.stop(0);
         engine?.stop(0);
         master?.disconnect();
