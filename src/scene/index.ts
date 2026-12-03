@@ -34,7 +34,7 @@ declare global {
 const query = new URLSearchParams(window.location.search);
 const Q = {
   mirror: !isMobile && !query.has('nomirror'),
-  bloom: !isMobile && !query.has('nobloom'),
+  bloom: !query.has('nobloom'),
   shadows: !isMobile && !query.has('noshadow'),
   msaa: !query.has('nomsaa'),
   adaptive: !query.has('noscale'),
@@ -51,11 +51,11 @@ const MIN_PIXEL_RATIO = 0.5;
 /** Mirror target size relative to the drawing buffer, but never below one CSS pixel (see applySize()). */
 const MIRROR_SCALE = 0.5;
 /**
- * The mirror pass re-draws the whole car, so it runs every 2nd frame. The floor keeps projecting the last
- * reflection with the matrix it was rendered with, so it stays locked to the world between updates.
+ * Mirror pass cadence in frames. 1 = every frame (review P3: at 2 the reflection trails the camera by a frame).
+ * At a higher value the floor keeps projecting the last reflection with the matrix it was rendered with.
  */
-const MIRROR_INTERVAL = 2;
-/** The shadow map is static apart from wheel spin: refresh it every N frames (on a frame without a mirror pass). */
+const MIRROR_INTERVAL = 1;
+/** The shadow map is static apart from wheel spin: refresh it every N frames. */
 const SHADOW_INTERVAL = 20;
 /** Camera pulls back to ~19 m (portrait finale) and ~9 m up: fog must start well beyond the car from there. */
 const FOG_NEAR = 26;
@@ -90,7 +90,8 @@ export function initScene(): SceneContext {
     powerPreference: 'high-performance',
   });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1;
+  // Phones: small screen, bright surroundings, no mirror to lift the frame.
+  renderer.toneMappingExposure = isMobile ? 1.25 : 1;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = Q.shadows;
   renderer.shadowMap.autoUpdate = false;
@@ -284,11 +285,10 @@ export function initScene(): SceneContext {
     );
 
     if (Q.perf) renderer.info.reset();
+    if (Q.shadows && frameCount % SHADOW_INTERVAL === 1) renderer.shadowMap.needsUpdate = true;
     if (mirrorDirty || frameCount % MIRROR_INTERVAL === 0) {
       mirrorDirty = false;
       floor.renderMirror(renderer, scene, camera);
-    } else if (Q.shadows && frameCount % SHADOW_INTERVAL === 1) {
-      renderer.shadowMap.needsUpdate = true;
     }
     frameCount++;
     post.render(dt);
