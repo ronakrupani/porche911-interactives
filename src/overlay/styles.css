@@ -1,7 +1,975 @@
-/* STUB. coder-overlay owns this file. */
-html, body { margin: 0; background: #050506; color: #f2f2f2; font-family: system-ui, sans-serif; }
-#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; z-index: 0; }
-#loader { position: fixed; inset: 0; display: grid; place-items: center; background: #000; z-index: 10; }
-#scroll-root { position: relative; z-index: 1; }
-.shot { min-height: 100vh; display: grid; align-content: end; padding: 8vh 6vw; box-sizing: border-box; }
-#credits { position: relative; z-index: 1; padding: 4vh 6vw; font-size: 0.8rem; opacity: 0.7; }
+/* Overlay: all DOM styling over the fixed WebGL canvas. Owned by coder-overlay. */
+
+:root {
+  --bg: #050506;
+  --fg: #f3f2ee;
+  --muted: rgba(243, 242, 238, 0.62);
+  --faint: rgba(243, 242, 238, 0.38);
+  --line: rgba(243, 242, 238, 0.16);
+  --accent: #e2432b;
+  --pad: clamp(20px, 5.5vw, 112px);
+  --pad-y: clamp(72px, 11vh, 132px);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --font: 'Helvetica Neue', Helvetica, 'Segoe UI Variable Display', 'Segoe UI', Inter, Roboto, Arial, system-ui,
+    sans-serif;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(243, 242, 238, 0.22) transparent;
+  scrollbar-gutter: stable; /* no width jump when the scroll lock is released */
+  scroll-behavior: auto; /* camera drives nav:goto with GSAP ScrollToPlugin; never set smooth here */
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+}
+
+html.is-locked,
+html.is-locked body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none; /* with the touchmove guard in index.ts, this holds the lock on iOS too */
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+ul,
+ol {
+  list-style: none;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible {
+  outline: 1px solid var(--fg);
+  outline-offset: 4px;
+}
+
+/* ------------------------------------------------------------------ stage */
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  z-index: 0;
+}
+
+/* ------------------------------------------------------------------ type */
+
+.label {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.label__no {
+  display: inline-block;
+  margin-right: 1.4em;
+  padding-right: 1.4em;
+  border-right: 1px solid var(--line);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.display {
+  font-size: clamp(4rem, min(26vw, 14svh), 11rem);
+  font-weight: 300;
+  line-height: 0.82;
+  letter-spacing: -0.06em;
+  margin: 0.14em 0 0.16em -0.05em;
+  font-variant-numeric: lining-nums;
+}
+
+.title {
+  font-size: clamp(1.6rem, min(7.5vw, 5svh), 3.25rem);
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  margin: 0.45em 0 0.4em;
+  text-wrap: balance;
+}
+
+.lede {
+  font-size: clamp(1rem, 1.35vw, 1.3rem);
+  font-weight: 300;
+  line-height: 1.45;
+  color: var(--fg);
+  max-width: 30ch;
+  text-wrap: balance;
+}
+
+.body {
+  font-size: clamp(0.95rem, 1.05vw, 1.0625rem);
+  line-height: 1.65;
+  color: var(--muted);
+  max-width: 40ch;
+}
+
+.fineprint {
+  margin-top: 1.4rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+
+/* ------------------------------------------------------------------ loader */
+
+#loader {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+}
+.loader__inner {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+}
+.dial {
+  width: clamp(168px, 42vmin, 248px);
+  height: auto;
+  overflow: visible;
+  fill: none;
+}
+.dial__arc {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.dial__redline {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.dial__ticks line {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.dial__ticks line.is-red {
+  stroke: var(--accent);
+}
+.dial__ticks text {
+  fill: var(--faint);
+  font-size: 8px;
+  font-weight: 500;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.dial__ticks text.is-red {
+  fill: var(--accent);
+}
+.dial__needle {
+  transform-box: view-box;
+  transform-origin: 100px 100px;
+  transform: rotate(-120deg);
+  will-change: transform;
+}
+.dial__needle line {
+  stroke: var(--fg);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.dial__hub {
+  fill: var(--bg);
+  stroke: var(--fg);
+  stroke-width: 1.5;
+}
+.loader__readout {
+  margin-top: -2.6rem;
+  font-size: clamp(2.5rem, 7vmin, 3.75rem);
+  font-weight: 200;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.loader__unit {
+  margin-left: 0.18em;
+  font-size: 0.32em;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  vertical-align: 1.5em;
+}
+.loader__label {
+  margin-top: 0.9rem;
+}
+
+/* ------------------------------------------------------------------ chrome: progress, masthead, dots */
+
+.progress {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 2px;
+  z-index: 20;
+  pointer-events: none;
+  background: rgba(243, 242, 238, 0.06);
+}
+.progress__bar {
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  will-change: transform;
+}
+
+.masthead {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 15;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: clamp(18px, 3.2vh, 34px) var(--pad);
+  pointer-events: none;
+}
+
+.dots {
+  position: fixed;
+  top: 50%;
+  right: clamp(4px, 1.6vw, 30px);
+  z-index: 15;
+  display: grid;
+  gap: 2px;
+  transform: translateY(-50%);
+}
+.dot {
+  position: relative;
+  width: 32px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+}
+.dot::before {
+  content: '';
+  width: 14px;
+  height: 1px;
+  background: var(--fg);
+  opacity: 0.35;
+  transform: scaleX(0.4);
+  transform-origin: 100% 50%;
+  transition:
+    transform 0.5s var(--ease-out),
+    opacity 0.3s,
+    background-color 0.3s;
+}
+.dot:hover::before,
+.dot:focus-visible::before {
+  opacity: 0.9;
+  transform: scaleX(0.7);
+}
+.dot[aria-current='true']::before {
+  opacity: 1;
+  transform: scaleX(1);
+  background: var(--accent);
+}
+.dot span {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  padding-right: 6px;
+  font-size: 0.625rem;
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--fg);
+  opacity: 0;
+  transform: translate(6px, -50%);
+  transition:
+    opacity 0.3s,
+    transform 0.5s var(--ease-out);
+  pointer-events: none;
+}
+.dot:hover span,
+.dot:focus-visible span {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+
+/* Chrome stays out of the way until the intro has finished. */
+.progress,
+.masthead,
+.dots {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 1.2s ease,
+    visibility 0s linear 1.2s;
+}
+html.is-ready .progress,
+html.is-ready .masthead,
+html.is-ready .dots {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 1.2s ease 0.3s,
+    visibility 0s;
+}
+
+/* ------------------------------------------------------------------ sections */
+
+#scroll-root {
+  position: relative;
+  z-index: 1;
+  pointer-events: none; /* empty areas never block the page / canvas */
+}
+
+.shot {
+  position: relative;
+  min-height: 150vh;
+}
+#shot-hero {
+  min-height: 130vh;
+}
+/* Kept tall on purpose: the camera's final pull-back needs the scroll room before the bottom. */
+#shot-finale {
+  min-height: 150vh;
+}
+
+.shot__pin {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+  display: grid;
+  padding: 0 max(var(--pad), 44px) clamp(18px, 3.5svh, 40px) var(--pad);
+}
+
+/*
+ * Framing rule (CONTRACT Revision 2, item 8).
+ * Default (narrow or portrait): copy lives in the bottom 40 %, the camera frames the car in the top 60 %.
+ * Wide landscape (>= 900 px): copy lives in the left 38 %, the car is framed in the right 62 %. See the media query.
+ * Either way a soft scrim sits behind the copy, because the profile dolly may run the car underneath it.
+ */
+.shot__pin::before {
+  content: '';
+  position: absolute;
+  inset: 42% 0 0 0;
+  background: linear-gradient(to top, rgba(5, 5, 6, 0.94) 30%, rgba(5, 5, 6, 0.6) 62%, rgba(5, 5, 6, 0));
+  opacity: 0;
+  transition: opacity 0.5s ease;
+  pointer-events: none;
+}
+.shot.is-in .shot__pin::before {
+  opacity: 1;
+  transition: opacity 1.2s ease;
+}
+
+.shot__copy {
+  position: relative;
+  align-self: end;
+  justify-self: start;
+  width: min(100%, 34rem);
+}
+/* Copy is selectable and its controls clickable, but only inside the copy block and only while it is shown. */
+.shot.is-in .shot__copy > * {
+  pointer-events: auto;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#shot-hero .shot__copy {
+  padding-bottom: 3.25rem; /* room for the scroll hint */
+}
+#shot-finale .lede {
+  margin-top: 1.4rem;
+  max-width: 34ch;
+  color: var(--muted);
+}
+
+/* Reveal: copy fades up when its section is active, and steps back when it is not. */
+.shot__copy > * {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+  transition:
+    opacity 0.35s ease,
+    transform 0.35s ease;
+}
+.shot.is-in .shot__copy > * {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 1.1s ease var(--d, 0s),
+    transform 1.3s var(--ease-out) var(--d, 0s);
+}
+.shot__copy > :nth-child(1) {
+  --d: 0.05s;
+}
+.shot__copy > :nth-child(2) {
+  --d: 0.12s;
+}
+.shot__copy > :nth-child(3) {
+  --d: 0.5s;
+}
+.shot__copy > :nth-child(4) {
+  --d: 0.62s;
+}
+.shot__copy > :nth-child(5) {
+  --d: 0.74s;
+}
+
+/* Split headings: the heading itself stays put, its letters rise out of a mask. */
+html.has-split .shot__copy > [data-split] {
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
+.word {
+  display: inline-block;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: bottom;
+  padding: 0.06em 0.06em 0.16em 0.07em;
+  margin: -0.06em -0.06em -0.16em -0.07em;
+}
+.char {
+  display: inline-block;
+  opacity: 0;
+  transform: translate3d(0, 105%, 0);
+  transition:
+    transform 0.4s ease,
+    opacity 0.3s ease;
+  will-change: transform;
+}
+.shot.is-in .char {
+  opacity: 1;
+  transform: none;
+  transition:
+    transform 1.2s var(--ease-out) calc(0.12s + var(--i, 0) * 0.034s),
+    opacity 0.5s ease calc(0.12s + var(--i, 0) * 0.034s);
+}
+.display .char {
+  transition-duration: 0.5s, 0.3s;
+}
+.shot.is-in .display .char {
+  transition:
+    transform 1.6s var(--ease-out) calc(0.1s + var(--i, 0) * 0.11s),
+    opacity 0.8s ease calc(0.1s + var(--i, 0) * 0.11s);
+}
+
+.scroll-hint {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(18px, 3.5vh, 36px);
+  display: grid;
+  justify-items: center;
+  gap: 0.9rem;
+  letter-spacing: 0.32em;
+  text-indent: 0.32em;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 0.4s ease;
+}
+.scroll-hint__line {
+  width: 1px;
+  height: 34px;
+  background: linear-gradient(to bottom, transparent, var(--fg));
+}
+.shot.is-in .scroll-hint {
+  opacity: 1;
+  transition: opacity 1.2s ease 1.4s;
+}
+
+/* ------------------------------------------------------------------ facts + specs */
+
+.facts {
+  margin-top: 2rem;
+  max-width: 26rem;
+  border-top: 1px solid var(--line);
+}
+.facts li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1.5rem;
+  padding: 0.85rem 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.9rem;
+}
+
+.specs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(1.25rem, 3vw, 3rem);
+  margin-top: 2.2rem;
+  max-width: 30rem;
+}
+.spec {
+  padding: 0.9rem 0 1.3rem;
+  border-top: 1px solid var(--line);
+}
+.spec dd {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  margin-top: 0.55rem;
+}
+.spec__num {
+  font-size: clamp(2.1rem, 3.9vw, 3.5rem);
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.spec__unit {
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ paint configurator */
+
+.paint {
+  display: grid;
+  justify-items: center;
+  gap: 1.1rem;
+}
+.paint__swatches {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: clamp(4px, 1.2vw, 12px);
+}
+.swatch {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.swatch::before {
+  content: '';
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 46%),
+    var(--swatch);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  transition: transform 0.5s var(--ease-out);
+}
+.swatch::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1px solid var(--fg);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity 0.3s ease,
+    transform 0.5s var(--ease-out);
+}
+.swatch:hover::before {
+  transform: scale(1.12);
+}
+.swatch[aria-pressed='true']::after {
+  opacity: 1;
+  transform: none;
+}
+.swatch:focus-visible {
+  outline-offset: 2px;
+}
+.paint__name {
+  display: flex;
+  align-items: baseline;
+  gap: 1.1em;
+  min-height: 1.5em;
+  font-size: 0.95rem;
+  letter-spacing: 0.02em;
+}
+
+/* ------------------------------------------------------------------ credits */
+
+#credits {
+  position: relative;
+  z-index: 2;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  padding: clamp(40px, 8vh, 96px) var(--pad) clamp(32px, 6vh, 64px);
+  font-size: 0.82rem;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.credits__inner {
+  max-width: 62rem;
+}
+#credits h2,
+#credits h3,
+#credits h4,
+#credits h5,
+#credits h6 {
+  margin: 2.2em 0 0.9em;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+#credits h2 {
+  margin-top: 0;
+  color: var(--fg);
+}
+#credits p,
+#credits ul,
+#credits ol {
+  max-width: 68ch;
+  margin-bottom: 0.9em;
+}
+#credits li {
+  position: relative;
+  padding-left: 1.4em;
+}
+#credits ul > li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.85em;
+  width: 0.7em;
+  height: 1px;
+  background: var(--faint);
+}
+#credits ol {
+  counter-reset: credit;
+}
+#credits ol > li {
+  counter-increment: credit;
+  padding-left: 2em;
+}
+#credits ol > li::before {
+  content: counter(credit, decimal-leading-zero);
+  position: absolute;
+  left: 0;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+#credits a {
+  color: var(--fg);
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 0.25em;
+  overflow-wrap: anywhere;
+  transition: text-decoration-color 0.3s;
+}
+#credits a:hover {
+  text-decoration-color: var(--fg);
+}
+#credits code {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+#credits strong {
+  font-weight: 500;
+  color: var(--fg);
+}
+.credits__note {
+  margin-top: 3em;
+  padding-top: 1.4em;
+  border-top: 1px solid var(--line);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+
+/* ------------------------------------------------------------------ custom cursor */
+
+.cursor {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+html.has-cursor .cursor {
+  display: block;
+}
+html:not(.has-cursor) .cursor {
+  display: none;
+}
+.cursor.is-visible {
+  opacity: 1;
+}
+.cursor__dot,
+.cursor__ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+.cursor__dot i,
+.cursor__ring i {
+  display: block;
+  border-radius: 50%;
+  transition:
+    transform 0.45s var(--ease-out),
+    border-color 0.3s,
+    background-color 0.3s;
+}
+.cursor__dot i {
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  background: var(--fg);
+}
+.cursor__ring i {
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border: 1px solid rgba(243, 242, 238, 0.45);
+}
+.cursor.is-hot .cursor__ring i {
+  transform: scale(1.75);
+  border-color: var(--accent);
+}
+.cursor.is-hot .cursor__dot i {
+  transform: scale(0.5);
+}
+.cursor.is-down .cursor__ring i {
+  transform: scale(0.8);
+}
+/* `has-cursor` is only present while the custom cursor is actually being drawn (see index.ts). */
+html.has-cursor,
+html.has-cursor * {
+  cursor: none !important;
+}
+
+/* ------------------------------------------------------------------ narrow or portrait: bottom 40 % */
+
+@media not ((min-width: 900px) and (orientation: landscape)) {
+  .masthead__note {
+    display: none;
+  }
+  .body {
+    font-size: 0.92rem;
+    line-height: 1.5;
+  }
+  .facts,
+  .specs {
+    margin-top: 1.1rem;
+  }
+  .facts li {
+    padding: 0.5rem 0;
+    font-size: 0.82rem;
+  }
+  .spec {
+    padding: 0.6rem 0 0.75rem;
+  }
+  .spec dd {
+    margin-top: 0.35rem;
+  }
+  .spec__num {
+    font-size: clamp(1.6rem, min(8vw, 4.4svh), 2.6rem);
+  }
+  .fineprint {
+    margin-top: 0.4rem;
+  }
+  .paint {
+    justify-items: start;
+    gap: 0.5rem;
+  }
+  .paint__swatches {
+    margin-left: -10px;
+  }
+  .dots {
+    right: 2px;
+  }
+  .dot span {
+    display: none;
+  }
+}
+/* Not enough height for everything in 40 %: the headline and the numbers stay, the paragraph goes. */
+@media not ((min-width: 900px) and (orientation: landscape)) {
+  @media (max-height: 880px) {
+    #shot-top .body {
+      display: none;
+    }
+  }
+  @media (orientation: landscape) and (max-height: 760px) {
+    .facts {
+      display: none;
+    }
+  }
+  @media (min-width: 560px) {
+    .specs {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      max-width: none;
+    }
+  }
+  @media (max-height: 560px) {
+    .body,
+    .facts,
+    .fineprint,
+    .scroll-hint,
+    #shot-finale .lede,
+    #shot-finale .label {
+      display: none;
+    }
+    #shot-hero .shot__copy {
+      padding-bottom: 0;
+    }
+    .display {
+      margin: 0.08em 0 0.1em -0.05em;
+    }
+    .lede {
+      font-size: 0.9rem;
+      max-width: none;
+    }
+    .title {
+      margin: 0.3em 0 0.25em;
+    }
+    .specs {
+      margin-top: 0.4rem;
+    }
+    .spec {
+      padding: 0.4rem 0 0;
+    }
+    .spec dd {
+      margin-top: 0.1rem;
+    }
+    .paint {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+    }
+    .swatch {
+      width: 40px;
+      height: 40px;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ wide landscape: left 38 % */
+
+@media (min-width: 900px) and (orientation: landscape) {
+  .display {
+    font-size: clamp(6rem, min(16vw, 30svh), 16rem);
+  }
+  .title {
+    font-size: clamp(2rem, min(3.5vw, 8svh), 4.25rem);
+    margin: 0.5em 0 0.45em;
+  }
+  .shot__pin {
+    padding: var(--pad-y) var(--pad);
+  }
+  .shot__pin::before {
+    inset: 0 50% 0 0;
+    background: linear-gradient(to right, rgba(5, 5, 6, 0.86), rgba(5, 5, 6, 0.62) 55%, rgba(5, 5, 6, 0));
+  }
+  .shot__copy {
+    align-self: center;
+    width: min(30rem, calc(38vw - var(--pad)));
+  }
+  #shot-hero .shot__copy,
+  #shot-rear .shot__copy {
+    align-self: end;
+  }
+  #shot-hero .shot__copy {
+    padding-bottom: 0;
+  }
+  .paint {
+    justify-items: start;
+  }
+  .paint__swatches {
+    margin-left: -10px;
+  }
+  #shot-finale .lede {
+    margin-top: 2rem;
+  }
+}
+@media (min-width: 900px) and (orientation: landscape) and (max-height: 700px) {
+  :root {
+    --pad-y: 64px;
+  }
+  .facts,
+  #shot-top .body {
+    display: none;
+  }
+  .specs {
+    margin-top: 1rem;
+  }
+  .spec {
+    padding: 0.6rem 0 0.8rem;
+  }
+}
+
+/* ------------------------------------------------------------------ reduced motion */
+
+html.is-reduced .char,
+html.is-reduced .shot.is-in .char,
+html.is-reduced .shot.is-in .display .char {
+  transform: none;
+  transition: opacity 0.4s ease;
+}
+html.is-reduced .shot__copy > *,
+html.is-reduced .shot.is-in .shot__copy > * {
+  transform: none;
+  transition: opacity 0.4s ease;
+}
+html.is-reduced .dial__needle {
+  will-change: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .char,
+  .shot.is-in .char,
+  .shot.is-in .display .char {
+    transform: none;
+    transition: opacity 0.4s ease;
+  }
+  .shot__copy > *,
+  .shot.is-in .shot__copy > * {
+    transform: none;
+    transition: opacity 0.4s ease;
+  }
+  .dot::before,
+  .dot span,
+  .swatch::before,
+  .swatch::after,
+  .scroll-hint,
+  .shot.is-in .scroll-hint {
+    transition-duration: 0.01s;
+    transition-delay: 0s;
+  }
+  .cursor {
+    display: none !important;
+  }
+}
