@@ -119,8 +119,7 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     meshCount++;
-    const first = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-    mesh.castShadow = !first?.transparent; // see-through shells (glass, lacquer overlay) cast nothing
+    mesh.castShadow = false; // only paint and wheels cast (contract rev. 2); set further down
     const key = meshKey(mesh, model);
     if (matches(map.wheels, key)) {
       if (!matches(map.wheelExclude, key)) wheelMeshes.push(mesh);
@@ -224,7 +223,6 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
   const lamp = (mesh: THREE.Mesh, kind: 'head' | 'tail'): THREE.Mesh => {
     const src = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     mesh.material = createLampMaterial(kind, src);
-    mesh.castShadow = false;
     tagLamp(mesh, kind, kind === 'head' ? map.headEmissive : map.tailEmissive);
     return mesh;
   };
@@ -261,7 +259,14 @@ export function mapModel(gltf: GLTF, map: ModelMap = MODEL_MAP): BuiltCar {
       mesh.renderOrder = 1;
     }
   }
-  for (const mesh of glassMeshes) mesh.castShadow = false;
+
+  // Shadow casters: the painted shell and the wheels. Interior, grille and trim stay out of the pass.
+  for (const mesh of paintMeshes) mesh.castShadow = true;
+  for (const wheel of wheels) {
+    wheel.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.castShadow = true;
+    });
+  }
 
   // `body` = the paint meshes and nothing else (contract rev. 2). They keep their world transform.
   root.updateMatrixWorld(true);
