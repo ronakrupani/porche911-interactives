@@ -432,14 +432,10 @@ html.is-ready .dots {
 
 .shot {
   position: relative;
-  min-height: 150vh;
+  min-height: 260vh; /* Revision 4: long shots, so the scroll reads slowly */
 }
 #shot-hero {
-  min-height: 130vh;
-}
-/* Kept tall on purpose: the camera's final pull-back needs the scroll room before the bottom. */
-#shot-finale {
-  min-height: 150vh;
+  min-height: 200vh;
 }
 
 .shot__pin {
@@ -632,105 +628,301 @@ html.has-split .shot__copy > [data-split] {
   color: var(--muted);
 }
 
-/* ------------------------------------------------------------------ paint configurator */
+/* ------------------------------------------------------------------ hold-to-rev control */
 
-.paint {
-  display: grid;
-  justify-items: center;
-  gap: 1.1rem;
-}
-.paint__swatches {
+.rev {
+  --rev-size: clamp(120px, min(36vw, 19svh), 190px);
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  gap: clamp(0.9rem, 4vw, 1.6rem);
+  margin-top: 0.2rem;
+}
+.rev__btn {
+  position: relative;
+  flex: none;
+  width: var(--rev-size);
+  padding-bottom: calc(var(--rev-size) * 0.07); /* room for the readout below the arc */
+  border-radius: 12px;
+  touch-action: none; /* a held finger must not scroll the page */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: transform 0.5s var(--ease-out);
+}
+.rev__btn.is-held {
+  transform: scale(0.975);
+  transition-duration: 0.15s;
+}
+.rev__btn:focus-visible {
+  outline-offset: 8px;
+}
+.rev__dial {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.rev__dial .dial__arc {
+  stroke: rgba(243, 242, 238, 0.28);
+}
+.rev__btn:hover .dial__arc {
+  stroke: rgba(243, 242, 238, 0.5);
+}
+.rev__dial .dial__needle {
+  transform: rotate(-89deg);
+}
+.rev__dial .dial__needle line {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+/* A red bloom behind the dial; index.ts drives its opacity with the revs. */
+.rev__glow {
+  position: absolute;
+  inset: -34% -30% -30%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(226, 67, 43, 0.5), rgba(226, 67, 43, 0.16) 55%, rgba(226, 67, 43, 0));
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+.rev__readout {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 84%; /* in the dial's opening, clear of the 0 and 7 numerals */
+  display: flex;
   justify-content: center;
-  gap: clamp(4px, 1.2vw, 12px);
+  align-items: baseline;
+  gap: 0.3em;
+  font-size: calc(var(--rev-size) * 0.15);
+  line-height: 1;
+  will-change: transform;
+}
+.rev__rpm {
+  min-width: 4ch;
+  text-align: right;
+  font-weight: 300;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.rev__unit {
+  font-size: 0.36em;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.rev__prompt {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 15rem;
+}
+.rev__state {
+  color: var(--fg);
+  transition: color 0.2s;
+}
+.rev__state::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 0.9em;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 0.08em;
+  animation: rev-beacon 1.6s ease-in-out infinite;
+}
+.rev.is-held .rev__state::before {
+  animation: none;
+}
+.rev.is-redline .rev__state {
+  color: var(--accent);
+}
+.rev__hint {
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--faint);
+}
+@keyframes rev-beacon {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+/* The whole frame flushes red at the edges as the revs climb. Opacity only, driven from index.ts. */
+.rev-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at 50% 55%, rgba(226, 67, 43, 0) 48%, rgba(226, 67, 43, 0.3) 100%);
+  will-change: opacity;
+}
+
+/* ------------------------------------------------------------------ paint dock */
+
+/*
+ * Default (narrow or portrait): a vertical strip in the right gutter, below the nav dots, beside the copy.
+ * Wide landscape: a horizontal row in the bottom-right corner (the copy is in the left 38 % there).
+ */
+.dock {
+  position: fixed;
+  right: 4px;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.6s ease,
+    visibility 0s linear 0.6s;
+}
+html.is-ready:not(.at-footer) .dock {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 1.2s ease 0.3s,
+    visibility 0s;
+}
+html.is-ready.at-footer .dock,
+html.is-ready.at-footer .dots {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.4s ease,
+    visibility 0s linear 0.4s;
+}
+.dock__swatches {
+  display: flex;
+  flex-direction: column;
 }
 .swatch {
   position: relative;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
+  width: 30px;
+  height: 28px;
   display: grid;
   place-items: center;
 }
 .swatch::before {
   content: '';
-  width: 28px;
-  height: 28px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background:
     radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 46%),
     var(--swatch);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
   transition: transform 0.5s var(--ease-out);
 }
 .swatch::after {
   content: '';
   position: absolute;
-  inset: 4px;
+  top: 50%;
+  left: 50%;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
   border-radius: 50%;
   border: 1px solid var(--fg);
   opacity: 0;
-  transform: scale(0.8);
+  transform: scale(0.7);
   transition:
     opacity 0.3s ease,
     transform 0.5s var(--ease-out);
 }
 .swatch:hover::before {
-  transform: scale(1.12);
+  transform: scale(1.25);
 }
 .swatch[aria-pressed='true']::after {
   opacity: 1;
   transform: none;
 }
 .swatch:focus-visible {
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
-.paint__name {
-  display: flex;
-  align-items: baseline;
-  gap: 1.1em;
-  min-height: 1.5em;
-  font-size: 0.95rem;
-  letter-spacing: 0.02em;
+/* The colour name shows on hover, on keyboard focus, and briefly after a pick (for touch). */
+.dock__name {
+  position: absolute;
+  right: 100%;
+  bottom: 4px;
+  padding: 0.5em 0.9em;
+  font-size: 0.625rem;
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--fg);
+  background: rgba(5, 5, 6, 0.72);
+  border-radius: 2px;
+  opacity: 0;
+  transform: translate3d(6px, 0, 0);
+  transition:
+    opacity 0.3s ease,
+    transform 0.5s var(--ease-out);
+  pointer-events: none;
+}
+.dock:hover .dock__name,
+.dock:focus-within .dock__name,
+.dock.is-named .dock__name {
+  opacity: 1;
+  transform: none;
 }
 
 /* ------------------------------------------------------------------ credits */
 
 #credits {
   position: relative;
-  z-index: 2;
+  z-index: 4;
   background: var(--bg);
   border-top: 1px solid var(--line);
-  padding: clamp(40px, 8vh, 96px) var(--pad) clamp(32px, 6vh, 64px);
-  font-size: 0.82rem;
-  line-height: 1.7;
+  padding: clamp(32px, 6vh, 64px) var(--pad) clamp(24px, 4vh, 44px);
+  font-size: 0.75rem;
+  line-height: 1.65;
   color: var(--muted);
 }
+/* Compact, and spread across the page: the text flows into as many columns as fit. */
 .credits__inner {
-  max-width: 62rem;
+  columns: 19rem auto;
+  column-gap: clamp(2rem, 4vw, 4.5rem);
+}
+.credits__group {
+  margin-bottom: 1.8em;
 }
 #credits h2,
 #credits h3,
 #credits h4,
 #credits h5,
 #credits h6 {
-  margin: 2.2em 0 0.9em;
-  font-size: 0.6875rem;
+  margin: 0 0 0.9em;
+  font-size: 0.625rem;
   font-weight: 500;
   letter-spacing: 0.28em;
   text-transform: uppercase;
   color: var(--faint);
+  break-after: avoid;
 }
 #credits h2 {
-  margin-top: 0;
+  column-span: all;
+  margin-bottom: 2em;
+  padding-bottom: 1.2em;
+  border-bottom: 1px solid var(--line);
   color: var(--fg);
 }
 #credits p,
 #credits ul,
 #credits ol {
-  max-width: 68ch;
-  margin-bottom: 0.9em;
+  margin-bottom: 0.8em;
+}
+#credits p,
+#credits li {
+  break-inside: avoid;
 }
 #credits li {
   position: relative;
@@ -779,7 +971,8 @@ html.has-split .shot__copy > [data-split] {
   color: var(--fg);
 }
 .credits__note {
-  margin-top: 3em;
+  column-span: all;
+  margin-top: 1em;
   padding-top: 1.4em;
   border-top: 1px solid var(--line);
   font-size: 0.72rem;
@@ -881,15 +1074,9 @@ html.has-cursor * {
   .fineprint {
     margin-top: 0.4rem;
   }
-  .paint {
-    justify-items: start;
-    gap: 0.5rem;
-  }
-  .paint__swatches {
-    margin-left: -10px;
-  }
   .dots {
     right: 2px;
+    top: 44%; /* leaves the bottom of the gutter to the paint dock */
   }
   .dot span {
     display: none;
@@ -898,7 +1085,9 @@ html.has-cursor * {
 /* Not enough height for everything in 40 %: the headline and the numbers stay, the paragraph goes. */
 @media not ((min-width: 900px) and (orientation: landscape)) {
   @media (max-height: 880px) {
-    #shot-top .body {
+    #shot-top .body,
+    #shot-finale .lede,
+    .rev__hint {
       display: none;
     }
   }
@@ -919,7 +1108,7 @@ html.has-cursor * {
     .fineprint,
     .scroll-hint,
     #shot-finale .lede,
-    #shot-finale .label {
+    #shot-finale .shot__copy > .label {
       display: none;
     }
     #shot-hero .shot__copy {
@@ -944,14 +1133,20 @@ html.has-cursor * {
     .spec dd {
       margin-top: 0.1rem;
     }
-    .paint {
-      display: flex;
-      align-items: center;
-      gap: 0.8rem;
+    .rev {
+      --rev-size: clamp(88px, 26svh, 120px);
+      margin-top: 0;
     }
-    .swatch {
-      width: 40px;
-      height: 40px;
+    /* Too short for a vertical strip under the nav dots: the dock becomes a row, and the copy makes room. */
+    .shot__pin {
+      padding-right: 176px;
+    }
+    .dock__swatches {
+      flex-direction: row;
+    }
+    .dock__name {
+      right: 0;
+      bottom: 100%;
     }
   }
 }
@@ -984,14 +1179,24 @@ html.has-cursor * {
   #shot-hero .shot__copy {
     padding-bottom: 0;
   }
-  .paint {
-    justify-items: start;
-  }
-  .paint__swatches {
-    margin-left: -10px;
+  .rev {
+    --rev-size: clamp(190px, min(21vw, 34svh), 300px);
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1.1rem;
   }
   #shot-finale .lede {
-    margin-top: 2rem;
+    margin-top: 1.8rem;
+  }
+  .dock {
+    right: clamp(14px, 2vw, 34px);
+    bottom: clamp(14px, 3vh, 30px);
+  }
+  .dock__swatches {
+    flex-direction: row;
+  }
+  .dock__name {
+    bottom: 0;
   }
 }
 @media (min-width: 900px) and (orientation: landscape) and (max-height: 700px) {
@@ -999,7 +1204,9 @@ html.has-cursor * {
     --pad-y: 64px;
   }
   .facts,
-  #shot-top .body {
+  #shot-top .body,
+  #shot-finale .lede,
+  .rev__hint {
     display: none;
   }
   .specs {
@@ -1043,6 +1250,8 @@ html.is-reduced .dial__needle {
   .dot span,
   .swatch::before,
   .swatch::after,
+  .dock__name,
+  .rev__btn,
   .scroll-hint,
   .shot.is-in .scroll-hint {
     transition-duration: 0.01s;
@@ -1050,5 +1259,16 @@ html.is-reduced .dial__needle {
   }
   .cursor {
     display: none !important;
+  }
+}
+
+html.is-reduced .rev__state::before {
+  animation: none;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rev__state::before {
+    animation: none;
+    opacity: 1;
   }
 }
