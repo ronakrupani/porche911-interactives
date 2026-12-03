@@ -155,3 +155,9 @@ await car → `initCameraRig(camera, car)` → `initFx(ctx, car)` → `overlay.b
    tungsten-leaning white (about 3600-4000 K on the keys and overhead, the rim may stay cooler for contrast). Subtle:
    silver paint should read warm silver, not yellow. Keep exposure where it is.
 6. **Intro failsafe** (fx) is 15 s after `load:done`, not 6 s (slow machines reached it and skipped the intro).
+
+## Revision 5 — user decisions given directly to coder-overlay
+
+- Sound is **on by default**: overlay emits `audio:toggle { on: true }` on the first click or key press (browsers
+  need that gesture), and `#sound-toggle` switches it off. This replaces "off by default" in Revision 3.
+- The credits footer is compact, in columns.
