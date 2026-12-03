@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import gsap from 'gsap';
 import type { CarHandle, SceneContext } from '../types';
+import { bus } from '../shared/bus';
 
 interface Lamp {
   mat: THREE.MeshStandardMaterial;
@@ -23,6 +24,14 @@ export interface Lighting {
 
 const HEAD_PULSE = 0.35;
 const TAIL_PULSE = 0.15;
+
+// Sound cues for the audio module (CONTRACT rev 3, item 4).
+function cueLightSnap(): void {
+  bus.emit('fx:cue', { name: 'lightSnap' });
+}
+function cueLampsOn(): void {
+  bus.emit('fx:cue', { name: 'lampsOn' });
+}
 
 function materialsOf(mesh: THREE.Mesh): THREE.Material[] {
   return Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -134,7 +143,8 @@ export function createLighting(ctx: SceneContext, car: CarHandle): Lighting {
         const t = hold + i * stagger;
         const j = ((i * 7) % 5) * 0.008; // small deterministic variation per tube
         const lv = levels[i];
-        tl.set(lv, { v: 0.55, immediateRender: false }, t)
+        tl.call(cueLightSnap, undefined, t)
+          .set(lv, { v: 0.55, immediateRender: false }, t)
           .set(lv, { v: 0.0, immediateRender: false }, t + 0.05 + j)
           .set(lv, { v: 0.8, immediateRender: false }, t + 0.12 + j)
           .set(lv, { v: 0.12, immediateRender: false }, t + 0.17 + j * 2)
@@ -143,6 +153,7 @@ export function createLighting(ctx: SceneContext, car: CarHandle): Lighting {
       }
 
       const lampsAt = hold + Math.max(0, n - 1) * stagger + (n > 0 ? flicker : 0) + 0.1;
+      tl.call(cueLampsOn, undefined, lampsAt);
       tl.to(lamp, { level: 1, duration: 0.7, ease: 'power2.inOut' }, lampsAt);
 
       introTl = tl;
