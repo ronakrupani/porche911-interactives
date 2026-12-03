@@ -72,6 +72,19 @@ export interface FxHandle {
   dispose(): void;
 }
 
+export interface AudioHandle {
+  /** Must be called from inside a user gesture the first time (browsers block audio otherwise). */
+  setEnabled(on: boolean): void;
+  readonly enabled: boolean;
+  dispose(): void;
+}
+
+/** Sound keys in public/audio/sounds.json. Any of them may be missing; audio then synthesises a stand-in or stays silent. */
+export const SOUND_KEYS = ['engineIdle', 'engineRev', 'ignition', 'lightSnap', 'studioHum', 'lampsOn', 'whoosh', 'uiTick'] as const;
+export type SoundKey = (typeof SOUND_KEYS)[number];
+export interface SoundEntry { src: string; loop?: boolean; gain?: number }
+export type SoundManifest = Partial<Record<SoundKey, SoundEntry>>;
+
 export interface OverlayHandle {
   /** Called by main.ts once the car exists, so the paint configurator can call car.setPaint(). */
   bindCar(car: CarHandle): void;

@@ -4,9 +4,11 @@ import { loadCar } from './car';
 import { initCameraRig } from './camera';
 import { initFx } from './fx';
 import { initOverlay } from './overlay';
+import { initAudio } from './audio';
 import { bus } from './shared/bus';
 
 async function boot(): Promise<void> {
+  initAudio(); // silent until the user switches sound on (audio:toggle)
   const ctx = initScene();
   const carReady = loadCar(ctx.scene); // starts the download; emits load:progress
   const overlay = initOverlay(); // loading screen is live while the car downloads

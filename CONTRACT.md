@@ -16,11 +16,11 @@ Modules never import each other. They meet only in `src/main.ts`, `src/types.ts`
 | Agent | Branch | Owns |
 |---|---|---|
 | orchestrator | main | `src/main.ts`, `src/types.ts`, `src/shared/`, `CONTRACT.md`, `briefs/`, config files |
-| asset-scout | feat-asset-scout | `public/models/`, `CREDITS.md` |
+| asset-scout | feat-asset-scout | `public/models/`, `public/audio/`, `CREDITS.md` |
 | coder-car | feat-coder-car | `src/car/`, `public/draco/` |
 | coder-scene | feat-coder-scene | `src/scene/` |
 | coder-camera | feat-coder-camera | `src/camera/` |
-| coder-fx | feat-coder-fx | `src/fx/` |
+| coder-fx | feat-coder-fx | `src/fx/`, `src/audio/` |
 | coder-overlay | feat-coder-overlay | `src/overlay/`, `index.html` |
 
 ## Module exports (signatures are fixed; types live in `src/types.ts`)
@@ -108,3 +108,28 @@ await car → `initCameraRig(camera, car)` → `initFx(ctx, car)` → `overlay.b
     (lit state + `intro:done`) itself. Overlay's own 10 s unlock stays as a last resort.
 11. The model is a **1975 911 (930) Turbo**: copy must describe that car (whale-tail spoiler, turbocharged air-cooled
     3.0 l flat-six), with spec figures labelled illustrative. The shot ids stay as they are.
+
+## Revision 3 — sound, and a smoother loader
+
+1. **New module `src/audio/`, owned by coder-fx**: `initAudio(): AudioHandle` (see `src/types.ts`), called first in
+   `main.ts`. Web Audio API only, no libraries. Silent and idle (no AudioContext running, no downloads) until bus
+   `audio:toggle { on: true }`, which overlay emits **synchronously inside a click handler**; audio creates/resumes its
+   AudioContext right there. Sound is OFF by default. Pauses when the tab is hidden. `reducedMotion` does not disable sound.
+2. **Sound files: `public/audio/`, owned by asset-scout**, described by `public/audio/sounds.json`
+   (`SoundManifest` in `src/types.ts`: key → `{ src, loop?, gain? }`, `src` like `/audio/engine-idle.mp3`).
+   Keys: `engineIdle` (seamless loop), `engineRev` (a rev-up, or a higher-rpm loop), `ignition` (starter + catch),
+   `lightSnap` (studio light/breaker clunk), `studioHum` (quiet room/ballast loop), `lampsOn`, `whoosh`, `uiTick`.
+   Any key or file may be missing: audio must then synthesise a simple stand-in (oscillators/noise) or stay silent, never throw.
+3. **What plays when** (audio module): `studioHum` loop from `loader:hidden`; `lightSnap` on each `fx:cue lightSnap`;
+   `lampsOn` on `fx:cue lampsOn`; `ignition` then `engineIdle` loop at `intro:done`; engine pitch/volume follow
+   `Math.abs(scrollState.velocity)` (playbackRate ramp, crossfade towards `engineRev`), smoothed in an `onFrame`
+   callback with no allocations; `whoosh` on `section:enter` / `fx:cue sweep`; `uiTick` on `paint:change`.
+   Master volume modest (about -12 dB), short fades on every start/stop, no clicks.
+4. **New bus events**: `audio:toggle { on }` (overlay → audio), `fx:cue { name }` (fx → audio; fx emits them from its
+   intro, sweep and pulse code).
+5. **Overlay**: a sound toggle `button#sound-toggle` in the masthead (`aria-pressed`, label "Sound", off by default)
+   that emits `audio:toggle`.
+6. **Loader progress must be one smooth continuous sweep.** `load:progress` events are coarse (a 1.7 MB local file
+   arrives in one or two chunks). The displayed percentage and needle never jump: they chase the real ratio with a
+   rate limit (full sweep takes at least ~2.4 s, eased, needle with a little spring), reach 100 only after
+   `load:done`, hold ~0.3 s, then fade. The total stays under about 3.5 s on a fast connection.

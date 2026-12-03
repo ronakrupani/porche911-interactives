@@ -16,6 +16,10 @@ export interface BusEvents {
   'nav:goto': { index: number };
   /** car -> overlay, fx: paint tween started towards this colour (hex number). */
   'paint:change': { color: number };
+  /** overlay -> audio: the user switched sound on or off. Emitted synchronously inside the click handler. */
+  'audio:toggle': { on: boolean };
+  /** fx -> audio: a visual beat happened that wants a sound. */
+  'fx:cue': { name: 'lightSnap' | 'lampsOn' | 'sweep' | 'pulse' };
 }
 
 type Handler<K extends keyof BusEvents> = (payload: BusEvents[K]) => void;
