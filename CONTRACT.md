@@ -133,3 +133,25 @@ await car → `initCameraRig(camera, car)` → `initFx(ctx, car)` → `overlay.b
    arrives in one or two chunks). The displayed percentage and needle never jump: they chase the real ratio with a
    rate limit (full sweep takes at least ~2.4 s, eased, needle with a little spring), reach 100 only after
    `load:done`, hold ~0.3 s, then fade. The total stays under about 3.5 s on a fast connection.
+
+## Revision 4 — hold-to-rev finale, warmer studio, slower scroll (user requests)
+
+1. **The finale's "Make it yours" block is replaced by a hold-to-rev control** (overlay). Press and hold
+   `button#rev-control` (pointer, touch, or Space/Enter): overlay ramps `revState.amount` (new file
+   `src/shared/rev.ts`, overlay is its only writer) from 0 towards 1 over ~2.2 s with a slightly uneven, engine-like
+   rise, and lets it fall back over ~1.2 s on release. A large rev-counter dial (reuse the loader's dial language)
+   and an rpm readout follow it; redline shakes the readout subtly. Works only after `intro:done`.
+2. **Everyone reacts to `revState.amount`**, each inside its existing `onFrame` callback, no allocations:
+   - camera: wheels spin up (adds to the scroll-driven spin), a slow push-in of a few percent and a tiny high-frequency
+     shake that grows with `amount` (none when `reducedMotion`);
+   - fx: speed lines use `max(|scrollState.velocity|, revState.amount)`, headlights/taillights flare above base with
+     `amount`, floor ripple amplitude follows it;
+   - audio: engine rpm/volume follow `max(|velocity|, amount)`, with a sharper response for rev than for scroll.
+3. **Paint swatches move to a compact dock** `#paint-dock` fixed at the bottom-right (five small dots + the colour name
+   on hover/focus), visible in every shot after `intro:done`. Same behaviour as before (`car.setPaint`, `aria-pressed`).
+4. **Slower scroll**: overlay makes the page longer, hero 200vh and the other five shots 260vh each (finale may be
+   taller); camera raises scrub smoothing (about 1.4 s) and keeps a clear held beat in the middle of every shot.
+5. **Warmer studio** (scene): shift the softboxes/lights and baked environment from neutral white to a warm
+   tungsten-leaning white (about 3600-4000 K on the keys and overhead, the rim may stay cooler for contrast). Subtle:
+   silver paint should read warm silver, not yellow. Keep exposure where it is.
+6. **Intro failsafe** (fx) is 15 s after `load:done`, not 6 s (slow machines reached it and skipped the intro).
