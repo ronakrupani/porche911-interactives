@@ -260,6 +260,85 @@ button {
   pointer-events: none;
 }
 
+.masthead__end {
+  display: flex;
+  align-items: center;
+  gap: clamp(1rem, 2.4vw, 2.4rem);
+}
+.sound {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75em;
+  min-height: 32px;
+  margin: -8px -6px;
+  padding: 0 6px;
+  pointer-events: auto;
+}
+.sound .label {
+  transition: color 0.3s;
+}
+.sound:hover .label,
+.sound[aria-pressed='true'] .label {
+  color: var(--fg);
+}
+.sound__bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+.sound__bars i {
+  width: 2px;
+  height: 100%;
+  background: var(--muted);
+  transform: scaleY(0.18);
+  transform-origin: 50% 100%;
+  transition:
+    transform 0.4s var(--ease-out),
+    background-color 0.3s;
+}
+/* On: an equaliser. The resting heights below are also what reduced motion shows. */
+.sound[aria-pressed='true'] .sound__bars i {
+  background: var(--accent);
+  transform: scaleY(0.55);
+  animation: sound-bar 0.9s ease-in-out infinite alternate;
+}
+.sound[aria-pressed='true'] .sound__bars i:nth-child(1) {
+  transform: scaleY(0.5);
+  animation-duration: 0.74s;
+}
+.sound[aria-pressed='true'] .sound__bars i:nth-child(2) {
+  transform: scaleY(1);
+  animation-duration: 0.98s;
+  animation-delay: -0.4s;
+}
+.sound[aria-pressed='true'] .sound__bars i:nth-child(3) {
+  transform: scaleY(0.7);
+  animation-duration: 0.62s;
+  animation-delay: -0.2s;
+}
+.sound[aria-pressed='true'] .sound__bars i:nth-child(4) {
+  transform: scaleY(0.35);
+  animation-duration: 0.86s;
+  animation-delay: -0.6s;
+}
+@keyframes sound-bar {
+  from {
+    transform: scaleY(0.2);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+html.is-reduced .sound[aria-pressed='true'] .sound__bars i {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sound[aria-pressed='true'] .sound__bars i {
+    animation: none;
+  }
+}
+
 .dots {
   position: fixed;
   top: 50%;
