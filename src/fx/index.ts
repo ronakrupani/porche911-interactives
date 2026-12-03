@@ -8,6 +8,9 @@ import { createSpeedLines, type SpeedLines } from './speedLines';
 import { createDust, type Dust } from './dust';
 import { createRipple } from './ripple';
 
+/** How long after `load:done` fx waits for `loader:hidden` before finishing the intro itself. */
+const FAILSAFE_MS = 6000;
+
 /**
  * The effects layer. Each effect sits behind a switch in `FxSwitches`; switching one off hides
  * its objects and skips its per-frame work, switching it on again resumes it.
@@ -62,9 +65,27 @@ export function initFx(ctx: SceneContext, car: CarHandle): FxHandle {
     if (switches.lightSweep && sweep) sweep.trigger();
   }
 
+  // Failsafe (CONTRACT rev 2, item 10): if the loader never reports hidden, light up anyway.
+  let failsafe: ReturnType<typeof setTimeout> | undefined;
+  function clearFailsafe(): void {
+    if (failsafe !== undefined) clearTimeout(failsafe);
+    failsafe = undefined;
+  }
+  const offLoadDone = bus.on('load:done', () => {
+    if (loaderHidden || disposed) return;
+    clearFailsafe();
+    failsafe = setTimeout(() => {
+      failsafe = undefined;
+      if (loaderHidden || disposed) return;
+      loaderHidden = true;
+      finishIntro();
+    }, FAILSAFE_MS);
+  });
+
   const offLoader = bus.on('loader:hidden', () => {
     if (loaderHidden) return;
     loaderHidden = true;
+    clearFailsafe();
     if (switches.intro && !reducedMotion) lighting.playIntro(finishIntro);
     else finishIntro();
   });
@@ -119,6 +140,8 @@ export function initFx(ctx: SceneContext, car: CarHandle): FxHandle {
     dispose() {
       if (disposed) return;
       disposed = true;
+      clearFailsafe();
+      offLoadDone();
       offLoader();
       offSection();
       offFrame();

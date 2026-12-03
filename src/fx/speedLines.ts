@@ -109,6 +109,7 @@ export function createSpeedLines(scene: THREE.Scene): SpeedLines {
   mesh.frustumCulled = false;
   mesh.visible = false;
   mesh.renderOrder = 3;
+  mesh.layers.set(1); // not in the floor mirror (CONTRACT rev 2, item 7)
   scene.add(mesh);
 
   let enabled = true;

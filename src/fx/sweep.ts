@@ -14,6 +14,8 @@ const IDLE_INTERVAL = 7;
 const MAX_MESHES = 96;
 /** How far the band leans back with height (world z per world y). */
 const SLANT = 0.3;
+/** Layer 1 = not drawn in the floor mirror (CONTRACT rev 2, item 7). */
+const NO_MIRROR_LAYER = 1;
 
 const VERT = /* glsl */ `
 varying vec3 vWorld;
@@ -83,23 +85,34 @@ export function createSweep(scene: THREE.Scene, car: CarHandle): Sweep {
   // Shells: our meshes, the body's geometry. Geometry is shared, so it is NOT ours to dispose.
   const sources: THREE.Mesh[] = [];
   const shells: THREE.Mesh[] = [];
+  // car.body holds only the paint meshes (CONTRACT rev 2, item 1). Skip anything flagged
+  // noSweep, anything transparent, and any material patched with onBeforeCompile: our shader
+  // would not reproduce what the patch does (e.g. the placeholder's wheel-arch discard).
+  const stockCompile = THREE.Material.prototype.onBeforeCompile;
   car.body.traverse((o) => {
     const src = o as THREE.Mesh;
     if (!src.isMesh || sources.length >= MAX_MESHES) return;
+    if (src.userData.noSweep) return;
+    const mats = Array.isArray(src.material) ? src.material : [src.material];
+    for (const m of mats) {
+      if (!m || m.transparent || m.onBeforeCompile !== stockCompile) return;
+    }
     const attrs = src.geometry.attributes;
     if (!attrs.position || !attrs.normal) return;
     const shell = new THREE.Mesh(src.geometry, material);
     shell.matrixAutoUpdate = false;
     shell.frustumCulled = src.frustumCulled;
     shell.renderOrder = 2;
+    shell.layers.set(NO_MIRROR_LAYER);
     sources.push(src);
     shells.push(shell);
     group.add(shell);
   });
 
-  car.root.updateWorldMatrix(true, true);
-  const box = new THREE.Box3().setFromObject(car.root);
-  if (box.isEmpty()) box.set(new THREE.Vector3(-1, 0, -2.25), new THREE.Vector3(1, 1.3, 2.25));
+  // Range from the paint meshes, not car.root: stray parts and the antenna distort the root box.
+  car.body.updateWorldMatrix(true, true);
+  const box = new THREE.Box3().setFromObject(car.body);
+  if (box.isEmpty()) box.set(new THREE.Vector3(-1, 0, -2.15), new THREE.Vector3(1, 1.3, 2.15));
   // Band coordinate is z + y * SLANT, so pad for the slant and for the halo.
   const zFrom = box.max.z + box.max.y * SLANT + 1.0;
   const zTo = box.min.z - 1.0;

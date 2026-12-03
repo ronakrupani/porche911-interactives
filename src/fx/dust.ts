@@ -9,11 +9,14 @@ export interface Dust {
 }
 
 const MAX_BEAMS = 4;
-const COUNT = isMobile ? 220 : 720;
+const COUNT = isMobile ? 110 : 320;
 const MAX_BEAM_LENGTH = 12;
 /** Beam radius at the light and how much it widens per unit travelled. */
-const R0 = 0.45;
-const SPREAD = 0.14;
+const R0 = 0.2;
+const SPREAD = 0.065;
+/** Beams and motes stop this far above the floor. */
+const FLOOR_CLEARANCE = 0.08;
+const DRIFT = 0.16;
 
 const VERT = /* glsl */ `
 attribute vec4 aSeed; // phase x3, size/twinkle
@@ -30,7 +33,7 @@ void main() {
     sin(uTime * (0.07 + aSeed.x * 0.06) + aSeed.y * 6.283),
     sin(uTime * (0.05 + aSeed.y * 0.05) + aSeed.z * 6.283) * 0.6,
     cos(uTime * (0.06 + aSeed.z * 0.06) + aSeed.x * 6.283)
-  ) * 0.4;
+  ) * ${DRIFT.toFixed(2)};
   vec3 world = position + drift;
 
   // Lit only inside a beam: soft cone around each light's axis.
@@ -40,7 +43,7 @@ void main() {
     float along = dot(rel, uBeamDir[i]);
     float radial = length(rel - uBeamDir[i] * along);
     float radius = ${R0.toFixed(2)} + max(along, 0.0) * ${SPREAD.toFixed(2)};
-    float inside = 1.0 - smoothstep(radius * 0.3, radius, radial);
+    float inside = 1.0 - smoothstep(radius * 0.35, radius, radial);
     float span = smoothstep(0.0, 0.6, along) * (1.0 - smoothstep(uBeamInfo[i].x * 0.8, uBeamInfo[i].x, along));
     lit = max(lit, inside * span * uBeamInfo[i].y);
   }
@@ -53,7 +56,7 @@ void main() {
 
   float twinkle = 0.65 + 0.35 * sin(uTime * (0.6 + aSeed.w * 1.4) + aSeed.x * 40.0);
   float near = smoothstep(0.4, 1.6, dist);
-  float floorFade = smoothstep(0.02, 0.3, world.y);
+  float floorFade = smoothstep(0.03, 0.3, world.y);
   // Motes smaller than a pixel dim instead of popping.
   vAlpha = lit * twinkle * near * floorFade * min(1.0, px);
 }
@@ -112,7 +115,12 @@ export function createDust(ctx: SceneContext): Dust {
     const b = beamLights.length;
     beamPos[b].copy(origin);
     beamDir[b].copy(aim).sub(origin).normalize();
-    beamInfo[b].set(Math.min(dist * 1.15, MAX_BEAM_LENGTH), 0);
+    // The beam ends at its target or just above the floor, whichever comes first.
+    let len = Math.min(dist * 1.1, MAX_BEAM_LENGTH);
+    const dy = beamDir[b].y;
+    if (dy < -1e-3) len = Math.min(len, (origin.y - FLOOR_CLEARANCE) / -dy);
+    if (len < 1) continue; // light at or under the floor: no beam worth showing
+    beamInfo[b].set(len, 0);
     beamLights.push(sl);
   }
 
@@ -129,13 +137,15 @@ export function createDust(ctx: SceneContext): Dust {
     // Any two axes perpendicular to the beam.
     u.set(Math.abs(dir.y) > 0.9 ? 1 : 0, Math.abs(dir.y) > 0.9 ? 0 : 1, 0).cross(dir).normalize();
     w.copy(dir).cross(u);
-    const along = (0.1 + Math.random() * 0.9) * beamInfo[b].x;
-    const radius = (R0 + along * SPREAD) * 1.15 * Math.sqrt(Math.random());
+    const along = (0.1 + Math.random() * 0.85) * beamInfo[b].x;
+    const radius = (R0 + along * SPREAD) * Math.sqrt(Math.random());
     const ang = Math.random() * Math.PI * 2;
     p.copy(beamPos[b])
       .addScaledVector(dir, along)
       .addScaledVector(u, Math.cos(ang) * radius)
       .addScaledVector(w, Math.sin(ang) * radius);
+    // Nothing is spawned in or under the floor (drift is covered by the shader's floor fade).
+    if (p.y < FLOOR_CLEARANCE + DRIFT) p.y = FLOOR_CLEARANCE + DRIFT + Math.random() * 0.3;
     positions[i * 3] = p.x;
     positions[i * 3 + 1] = p.y;
     positions[i * 3 + 2] = p.z;
@@ -172,6 +182,7 @@ export function createDust(ctx: SceneContext): Dust {
   points.name = 'fx-dust';
   points.frustumCulled = false;
   points.renderOrder = 3;
+  points.layers.set(1); // not in the floor mirror (CONTRACT rev 2, item 7)
   let enabled = true;
   points.visible = count > 0;
   scene.add(points);
