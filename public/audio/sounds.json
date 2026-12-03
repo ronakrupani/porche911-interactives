@@ -1,0 +1,10 @@
+{
+  "engineIdle": { "src": "/audio/engine-idle.wav", "loop": true, "gain": 0.7 },
+  "engineRev": { "src": "/audio/engine-rev.mp3", "gain": 0.8 },
+  "ignition": { "src": "/audio/ignition.mp3", "gain": 0.9 },
+  "lightSnap": { "src": "/audio/light-snap.mp3", "gain": 0.8 },
+  "studioHum": { "src": "/audio/studio-hum.wav", "loop": true, "gain": 0.12 },
+  "lampsOn": { "src": "/audio/lamps-on.mp3", "gain": 0.5 },
+  "whoosh": { "src": "/audio/whoosh.mp3", "gain": 0.45 },
+  "uiTick": { "src": "/audio/ui-tick.mp3", "gain": 0.4 }
+}
