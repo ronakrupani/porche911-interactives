@@ -22,8 +22,22 @@ const SWITCHES = {
 
 /** If fx never reports `intro:done`, unlock anyway after this long so the page is never stuck. */
 const INTRO_FAILSAFE_MS = 10_000;
-/** If no frames arrive after `load:done` (ticker not running), finish the loader anyway. */
+/** If no frame at all arrives for this long after `load:done` (ticker not running), finish the loader anyway. */
 const LOADER_FAILSAFE_MS = 2_500;
+
+// Loader sweep. Speed and acceleration limits give an eased 0-100 sweep of 1 / MAX_SPEED + MAX_SPEED / ACCEL
+// = 1.87 + 0.56 = 2.4 s at the very fastest, however coarse `load:progress` is.
+const LOADER_MAX_SPEED = 0.535; // of the full sweep, per second
+const LOADER_ACCEL = 0.95; // per second squared
+const LOADER_MAX_DT = 1 / 30; // a stalled frame advances the sweep by at most this much time (under 2 % per frame)
+const LOADER_PRE_DONE_SCALE = 0.9; // before `load:done`, a real ratio of 1 is shown as 90
+const LOADER_CREEP_AHEAD = 0.05; // while real progress stalls, creep towards (never past) this far above it
+const LOADER_CREEP_RATE = 0.3; // fraction of the remaining creep distance covered per second
+const LOADER_HOLD_S = 0.3; // rest on 100 before fading
+const LOADER_FADE_S = 0.55;
+const NEEDLE_STIFFNESS = 40;
+const NEEDLE_DAMPING = 5.5;
+const NEEDLE_MAX = 1.035; // the needle may swing this far past the last tick
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const DIAL_MIN = -120;
@@ -300,45 +314,60 @@ export function initOverlay(): OverlayHandle {
   cleanups.push(bus.on('intro:done', onIntroDone));
 
   // ---------------------------------------------------------------- loader
+  // `load:progress` is coarse (a local model arrives in one or two chunks), so the display never shows it
+  // directly. One value, `loadPos`, chases the real ratio under a speed and acceleration limit; the number
+  // and the needle are both drawn from it (the needle through a light spring, for a little overshoot).
   const loader = document.querySelector<HTMLElement>('#loader');
   const pctEl = loader?.querySelector<HTMLElement>('[data-loader-pct]') ?? null;
   const needle = loader?.querySelector<SVGGElement>('.dial__needle') ?? null;
   const ticks = loader?.querySelector<SVGGElement>('.dial__ticks') ?? null;
   if (ticks) buildDialTicks(ticks);
 
-  let loadTarget = 0;
-  let loadShown = 0;
+  let loadReal = 0; // last real ratio from the bus, 0..1
   let loadDone = false;
+  let loadPos = 0; // displayed progress, 0..1
+  let loadVel = 0; // its speed, per second
+  let needlePos = 0; // needle position, 0..1 (may overshoot slightly)
+  let needleVel = 0;
+  let holdLeft = LOADER_HOLD_S;
   let loaderFinished = false;
   let shownPct = -1;
-  let loaderTimer = 0;
+  let shownDeg = NaN;
+  let lastLoaderFrameAt = performance.now();
+  let loaderWatchdog = 0;
   let loaderTween: gsap.core.Tween | null = null;
   let offLoaderFrame: (() => void) | null = null;
 
   const renderLoader = (): void => {
-    const pct = Math.round(loadShown * 100);
+    // 100 is shown only once the sweep has really arrived, which can only happen after `load:done`.
+    const pct = loadPos >= 1 ? 100 : Math.min(99, Math.floor(loadPos * 100));
     if (pct !== shownPct) {
       shownPct = pct;
       if (pctEl) pctEl.textContent = String(pct);
     }
-    if (needle) needle.style.transform = `rotate(${(DIAL_MIN + DIAL_SWEEP * loadShown).toFixed(2)}deg)`;
+    const deg = Math.round((DIAL_MIN + DIAL_SWEEP * needlePos) * 20) / 20;
+    if (deg !== shownDeg) {
+      shownDeg = deg;
+      if (needle) needle.style.transform = `rotate(${deg}deg)`;
+    }
   };
 
   const afterLoader = (): void => {
     loaderTween = null;
+    offLoaderFrame?.();
+    offLoaderFrame = null;
+    window.clearInterval(loaderWatchdog);
     loader?.remove();
     if (disposed) return;
     bus.emit('loader:hidden');
     if (!introDone) introTimer = window.setTimeout(onIntroDone, INTRO_FAILSAFE_MS);
   };
 
+  /** Starts the fade. The frame callback keeps running during it so the needle can finish settling. */
   const finishLoader = (): void => {
     if (loaderFinished) return;
     loaderFinished = true;
-    window.clearTimeout(loaderTimer);
-    offLoaderFrame?.();
-    offLoaderFrame = null;
-    loadShown = 1;
+    loadPos = 1;
     renderLoader();
     if (!loader) {
       afterLoader();
@@ -347,38 +376,97 @@ export function initOverlay(): OverlayHandle {
     loader.classList.add('is-done');
     loaderTween = gsap.to(loader, {
       autoAlpha: 0,
-      duration: reducedMotion ? 0.3 : 0.9,
-      delay: reducedMotion ? 0.1 : 0.45,
+      duration: reducedMotion ? 0.3 : LOADER_FADE_S,
       ease: 'power2.inOut',
       onComplete: afterLoader,
     });
   };
 
-  const loaderFrame = (dt: number): void => {
-    const gap = loadTarget - loadShown;
-    if (gap > 0) {
-      // Exponential ease plus a small floor speed, so the number never jumps and always arrives.
-      const step = gap * (1 - Math.exp(-dt * 5)) + dt * 0.08;
-      loadShown = step >= gap ? loadTarget : loadShown + step;
-      renderLoader();
+  const loaderFrame = (frameDt: number): void => {
+    lastLoaderFrameAt = performance.now();
+    // A long frame (model parse, shader compile) must not turn into a visible jump: cap the time step.
+    const dt = frameDt > LOADER_MAX_DT ? LOADER_MAX_DT : frameDt;
+
+    if (loadPos < 1) {
+      // Until `load:done` the goal stops short of the end, and past it the value only creeps towards a cap
+      // just above the real ratio, so a stalled download still looks alive but never overtakes the truth.
+      const goal = loadDone ? 1 : loadReal * LOADER_PRE_DONE_SCALE;
+      const dist = goal - loadPos;
+      // Fastest speed from which we can still brake to a stop exactly at the goal (ease-out).
+      let want = dist > 0 ? Math.sqrt(2 * LOADER_ACCEL * dist) : 0;
+      if (want > LOADER_MAX_SPEED) want = LOADER_MAX_SPEED;
+      if (!loadDone) {
+        const creep = (goal + LOADER_CREEP_AHEAD - loadPos) * LOADER_CREEP_RATE;
+        if (creep > want) want = creep;
+      }
+      // Speed up no faster than the acceleration limit (ease-in); slowing down follows the braking curve.
+      if (want > loadVel) {
+        loadVel += LOADER_ACCEL * dt;
+        if (loadVel > want) loadVel = want;
+      } else {
+        loadVel = want;
+      }
+      loadPos += loadVel * dt;
+      if (loadDone && 1 - loadPos < 0.0005) {
+        loadPos = 1;
+        loadVel = 0;
+      } else if (loadPos > 0.999) {
+        loadPos = 0.999; // unreachable before `load:done`, kept as a guard
+      }
     }
-    if (loadDone && loadShown >= 1) finishLoader();
+
+    if (reducedMotion) {
+      needlePos = loadPos;
+    } else {
+      // Spring towards loadPos with velocity feed-forward: no lag at steady speed, a small overshoot on arrival.
+      needleVel += (NEEDLE_STIFFNESS * (loadPos - needlePos) + NEEDLE_DAMPING * (loadVel - needleVel)) * dt;
+      needlePos += needleVel * dt;
+      if (needlePos > NEEDLE_MAX) {
+        needlePos = NEEDLE_MAX;
+        needleVel = 0;
+      }
+    }
+    renderLoader();
+
+    if (loadPos >= 1 && !loaderFinished) {
+      holdLeft -= dt;
+      if (holdLeft <= 0) finishLoader();
+    }
   };
   renderLoader();
   offLoaderFrame = onFrame(loaderFrame);
 
+  // Last resort only: if the frame loop is not running at all after `load:done`, do not leave the page stuck.
+  loaderWatchdog = window.setInterval(() => {
+    if (!loadDone || loaderFinished || document.hidden) return;
+    if (performance.now() - lastLoaderFrameAt > LOADER_FAILSAFE_MS) finishLoader();
+  }, 500);
+
   cleanups.push(
     bus.on('load:progress', ({ ratio }) => {
-      // Hold a little back until `load:done`, so 100 always means "everything is ready".
-      const r = clamp01(Number.isFinite(ratio) ? ratio : 0) * (loadDone ? 1 : 0.96);
-      if (r > loadTarget) loadTarget = r;
+      const r = clamp01(Number.isFinite(ratio) ? ratio : 0);
+      if (r > loadReal) loadReal = r;
     }),
     bus.on('load:done', () => {
       loadDone = true;
-      loadTarget = 1;
-      if (!loaderFinished) loaderTimer = window.setTimeout(finishLoader, LOADER_FAILSAFE_MS);
+      loadReal = 1;
+      lastLoaderFrameAt = performance.now();
     }),
   );
+
+  // ---------------------------------------------------------------- sound toggle
+  const soundBtn = document.querySelector<HTMLButtonElement>('#sound-toggle');
+  let soundOn = false;
+  if (soundBtn) {
+    soundBtn.setAttribute('aria-pressed', 'false');
+    listen(soundBtn, 'click', () => {
+      soundOn = !soundOn;
+      soundBtn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
+      // Synchronous on purpose: audio must create / resume its AudioContext inside this user gesture.
+      bus.emit('audio:toggle', { on: soundOn });
+    });
+    cleanups.push(() => soundBtn.setAttribute('aria-pressed', 'false'));
+  }
 
   // ---------------------------------------------------------------- paint configurator
   const swatchWrap = document.querySelector<HTMLElement>('[data-swatches]');
@@ -574,7 +662,7 @@ export function initOverlay(): OverlayHandle {
       if (disposed) return;
       disposed = true;
       window.clearTimeout(introTimer);
-      window.clearTimeout(loaderTimer);
+      window.clearInterval(loaderWatchdog);
       offLoaderFrame?.();
       offLoaderFrame = null;
       loaderTween?.kill();
