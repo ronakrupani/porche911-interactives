@@ -6,6 +6,7 @@ import { SHOTS } from '../types';
 import type { CameraRig, CarHandle } from '../types';
 import { bus } from '../shared/bus';
 import { scrollState } from '../shared/scroll';
+import { revState } from '../shared/rev';
 import { onFrame } from '../shared/ticker';
 import { isMobile, reducedMotion } from '../shared/env';
 
@@ -25,19 +26,28 @@ const FEATURES = {
   introPush: true,
   /** Constant slow orbit added to every shot so held beats never go fully static. */
   orbitCreep: true,
+  /** Hold-to-rev reaction: wheel spin-up, slight push-in, tiny shake. */
+  rev: true,
 };
 
 const DEG = Math.PI / 180;
 const SHOT_COUNT = SHOTS.length;
 const LAST = SHOT_COUNT - 1;
 
-/** Half-length of the held beat around each shot, in shot units (1 unit = one section of scroll). */
-const HOLD = 0.2;
+/**
+ * Each shot's unit of timeline is a held beat [k, k + BEAT] (slow move only) followed by the move to the next
+ * shot [k + BEAT, k + 1]. Scroll is mapped so the beat lasts for as long as the section is pinned full-screen
+ * and the move happens while the next section slides in.
+ */
+const BEAT = 0.6;
+/** Bounds on the share of a section's scroll given to the held beat (short sections still get one). */
+const MIN_HELD = 0.35;
+const MAX_HELD = 0.8;
 /** Timeline runs past the last shot so a finale section taller than 100vh keeps pulling back. */
 const TAIL = 0.5;
 const TL_END = LAST + TAIL;
 
-const SCRUB_SMOOTHING = 0.9; // seconds of catch-up
+const SCRUB_SMOOTHING = 1.4; // seconds of catch-up
 const ORBIT_CREEP = 5 * DEG; // radians per shot unit
 const VELOCITY_NORM = 2800; // px/s that maps to |velocity| = 1
 const VELOCITY_DAMP = 7; // 1/s
@@ -53,13 +63,19 @@ const WIDE_VIEW_SHIFT_X = -0.19; // view offset, fraction of width (0.5 -> 0.69)
 const NARROW_CAR_REGION = 0.6; // fraction of the height the car owns
 const NARROW_VIEW_SHIFT_Y = 0.2; // view offset, fraction of height (0.5 -> 0.3)
 /** A shot counts as entered once the smoothed camera is this far (in shot units) from the previous one. */
-const SECTION_ARRIVE = 0.7;
+const SECTION_ARRIVE = 0.9;
+/** Scrolling back, the previous shot is entered once the camera is most of the way back into its beat. */
+const SECTION_RETURN = BEAT + 0.1;
 const DRIFT_X = 0.012; // fraction of camera distance
 const DRIFT_Y = 0.008;
 const PARALLAX_X = 0.05;
 const PARALLAX_Y = 0.03;
 const PARALLAX_DAMP = 3; // 1/s
 const MIN_CAMERA_Y = 0.12;
+const REV_WHEEL_SPIN = 42; // rad/s added at revState.amount = 1
+const REV_PUSH = 0.05; // fraction of camera distance at full rev
+const REV_PUSH_DAMP = 1.6; // 1/s, slow so it reads as a creep
+const REV_SHAKE = 0.0022; // fraction of camera distance at full rev
 
 /* ------------------------------------------------------------------ pose model */
 
@@ -184,7 +200,7 @@ function buildPoses(d: CarDims, wide: boolean): { a: Pose[]; b: Pose[] } {
   } else {
     // Tall frames are width-limited, so shots turn more end-on to let the car sit larger.
     a = [
-      pose(18, 16, L * 1.22, cx, midY, cz, 34, 1, 0.2), // hero: nearly head-on, looking down a little
+      pose(18, 27, L * 1.22, cx, midY + 0.3, cz, 34, 1, 0.2), // hero: nearly head-on, looking down a little
       pose(90, 5, L * 1.1, cx, H * 0.42, cz - L * 0.3, 30, 1), // profile: deliberate tail-to-nose dolly
       pose(60, 5, d.wheelDia * 2.9, d.wheelX, d.wheelY, d.wheelZ, 28, 0.3),
       pose(166, 24, L * 1.0, cx, H * 0.6, cz - L * 0.2, 32, 1),
@@ -192,7 +208,7 @@ function buildPoses(d: CarDims, wide: boolean): { a: Pose[]; b: Pose[] } {
       pose(338, 14, L * 1.7, cx, midY, cz, 36, 0.6, -0.15),
     ];
     b = [
-      pose(24, 16, L * 1.16, cx, midY, cz, 34, 1, 0.2),
+      pose(24, 27, L * 1.16, cx, midY + 0.3, cz, 34, 1, 0.2),
       pose(90, 5, L * 1.1, cx, H * 0.42, cz + L * 0.3, 30, 1),
       pose(68, 5, d.wheelDia * 2.65, d.wheelX, d.wheelY, d.wheelZ, 28, 0.3),
       pose(172, 24, L * 0.95, cx, H * 0.6, cz - L * 0.2, 32, 1),
@@ -205,7 +221,7 @@ function buildPoses(d: CarDims, wide: boolean): { a: Pose[]; b: Pose[] } {
   if (FEATURES.orbitCreep && !reducedMotion) {
     for (let k = 0; k < SHOT_COUNT; k++) {
       a[k].az -= ORBIT_CREEP * k;
-      b[k].az -= ORBIT_CREEP * k;
+      b[k].az -= ORBIT_CREEP * (k + BEAT);
     }
   }
   return { a, b };
@@ -231,8 +247,8 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
     Object.assign(base, a[0]); // a fresh timeline sits at time 0 without rendering, so seed the hero pose
     const tl = gsap.timeline({ paused: true });
     for (let k = 0; k < SHOT_COUNT; k++) {
-      const beatStart = Math.max(0, k - HOLD);
-      const beatEnd = k === LAST ? TL_END : k + HOLD;
+      const beatStart = k;
+      const beatEnd = k === LAST ? TL_END : k + BEAT;
       tl.fromTo(
         base,
         { ...a[k] },
@@ -243,7 +259,7 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
         tl.fromTo(
           base,
           { ...b[k] },
-          { ...a[k + 1], duration: 1 - 2 * HOLD, ease: 'power2.inOut', immediateRender: false },
+          { ...a[k + 1], duration: 1 - BEAT, ease: 'power2.inOut', immediateRender: false },
           beatEnd,
         );
       }
@@ -260,13 +276,21 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
 
   /** Normalised scroll progress at which each section's top reaches the top of the viewport. */
   const tops: number[] = [];
-  for (let k = 0; k < SHOT_COUNT; k++) tops.push(k / LAST);
+  /** Share of each section's scroll span during which it is pinned full-screen (the held beat). */
+  const held: number[] = [];
+  for (let k = 0; k < SHOT_COUNT; k++) {
+    tops.push(k / LAST);
+    held.push(BEAT);
+  }
 
   const root = document.querySelector<HTMLElement>('#scroll-root');
   let trigger: ScrollTrigger | null = null;
 
   function measure(): void {
-    for (let k = 0; k < SHOT_COUNT; k++) tops[k] = k / LAST;
+    for (let k = 0; k < SHOT_COUNT; k++) {
+      tops[k] = k / LAST;
+      held[k] = BEAT;
+    }
     if (!trigger || !root) return;
     const range = trigger.end - trigger.start;
     const sections = root.querySelectorAll<HTMLElement>('section.shot');
@@ -276,6 +300,13 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
       const y = sections[k].getBoundingClientRect().top + window.scrollY - trigger.start;
       prev = Math.max(prev, Math.min(1, y / range));
       tops[k] = k === 0 ? 0 : prev;
+    }
+    // A section is pinned for its height minus one viewport; the last viewport of scroll brings in the next one.
+    const vh = Math.max(1, window.innerHeight);
+    for (let k = 0; k < LAST; k++) {
+      const spanPx = (tops[k + 1] - tops[k]) * range;
+      const f = spanPx > 0 ? 1 - vh / spanPx : BEAT;
+      held[k] = f < MIN_HELD ? MIN_HELD : f > MAX_HELD ? MAX_HELD : f;
     }
   }
 
@@ -290,7 +321,10 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
     for (let k = LAST - 1; k >= 0; k--) {
       if (p >= tops[k]) {
         const span = tops[k + 1] - tops[k];
-        return span > 1e-6 ? k + (p - tops[k]) / span : k + 1;
+        if (span <= 1e-6) return k + 1;
+        const t = (p - tops[k]) / span;
+        const f = held[k];
+        return t < f ? k + (BEAT * t) / f : k + BEAT + ((1 - BEAT) * (t - f)) / (1 - f);
       }
     }
     return 0;
@@ -307,9 +341,13 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
    */
   function updateSection(u: number): void {
     let index = lastSection;
-    if (index < 0) index = Math.floor(u + 0.5);
-    else if (u > index + SECTION_ARRIVE) index = Math.floor(u + 1 - SECTION_ARRIVE);
-    else if (u < index - SECTION_ARRIVE) index = Math.ceil(u - 1 + SECTION_ARRIVE);
+    if (index < 0) index = Math.floor(u + 1 - SECTION_ARRIVE);
+    else {
+      const up = Math.floor(u + 1 - SECTION_ARRIVE);
+      const down = Math.floor(u + 1 - SECTION_RETURN);
+      if (up > index) index = up;
+      else if (down < index) index = down;
+    }
     if (index < 0) index = 0;
     else if (index > LAST) index = LAST;
     scrollState.section = index;
@@ -370,6 +408,8 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
   let viewX = 0;
   let viewY = 0;
   let viewAspect = 0;
+  let revPush = 0;
+  const revMotion = FEATURES.rev && !reducedMotion;
 
   function frame(dt: number, elapsed: number): void {
     // Scroll velocity: normalised, smoothed, decays to 0 when the page stops moving.
@@ -385,9 +425,13 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
     if (v > -1e-4 && v < 1e-4) v = 0;
     scrollState.velocity = v;
 
+    // Hold-to-rev (overlay writes revState): wheels spin up, the camera creeps in and trembles.
+    const rev = FEATURES.rev ? (revState.amount < 0 ? 0 : revState.amount > 1 ? 1 : revState.amount) : 0;
+    if (revMotion) revPush += (rev - revPush) * (1 - Math.exp(-dt * REV_PUSH_DAMP));
+
     // Wheels: heavier than the camera, so they spin up and coast down.
     if (FEATURES.wheelSpin) {
-      wheelSpeed += (v * WHEEL_MAX_SPIN - wheelSpeed) * (1 - Math.exp(-dt * WHEEL_INERTIA));
+      wheelSpeed += (v * WHEEL_MAX_SPIN + rev * REV_WHEEL_SPIN - wheelSpeed) * (1 - Math.exp(-dt * WHEEL_INERTIA));
       if (wheelSpeed > 1e-4 || wheelSpeed < -1e-4) {
         const step = wheelSpeed * dt;
         for (let i = 0; i < wheels.length; i++) wheels[i].rotation.x += step;
@@ -435,7 +479,7 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
 
     const az = base.az + creep * u;
     const el = base.el;
-    const r = base.r * fitScale * intro.push;
+    const r = base.r * fitScale * intro.push * (1 - REV_PUSH * revPush);
     const sinAz = Math.sin(az);
     const cosAz = Math.cos(az);
     const sinEl = Math.sin(el);
@@ -454,6 +498,12 @@ export function initCameraRig(camera: THREE.PerspectiveCamera, car: CarHandle): 
       parY += (mouseY - parY) * k;
       ox += parX * PARALLAX_X * r;
       oy -= parY * PARALLAX_Y * r;
+    }
+
+    if (revMotion && rev > 0) {
+      const amp = REV_SHAKE * r * rev * rev;
+      ox += Math.sin(elapsed * 83) * amp;
+      oy += Math.sin(elapsed * 97 + 0.7) * amp;
     }
 
     target.set(base.tx, base.ty, base.tz);
