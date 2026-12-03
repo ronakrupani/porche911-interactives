@@ -43,6 +43,10 @@ const ABERRATION_REST = 0.004;
 const ABERRATION_SPEED = 0.03;
 /** Bloom chain runs at this fraction of the frame (the pass halves it again internally). */
 const BLOOM_SCALE = 0.5;
+/** Threshold is in linear HDR and sits above the brightest paint reflection: only softboxes and lamps pass. */
+const BLOOM_THRESHOLD = 1.25;
+const BLOOM_STRENGTH = 0.14;
+const BLOOM_RADIUS = 0.4;
 
 export interface Post {
   render(dt: number): void;
@@ -55,12 +59,17 @@ export function createPost(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
-  opts: { bloom: boolean; msaa: boolean },
+  opts: { bloom: boolean; msaa: boolean; mobile: boolean },
 ): Post {
-  const sceneTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: opts.msaa ? 4 : 0 });
+  const sceneTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: opts.msaa ? 2 : 0 });
   const composer = new EffectComposer(renderer, sceneTarget);
+  // Sizes are always handed over in physical pixels, so one setSize() call is one reallocation.
+  composer.setPixelRatio(1);
   // renderTarget2 (the clone) receives the scene: keep MSAA + depth there only.
   // renderTarget1 is only ever written by fullscreen passes.
+  // NOTE: this relies on EffectComposer internals (renderTarget1/2, readBuffer/writeBuffer) as of three r187.
+  // Recheck on a three upgrade; the fallback is to drop the two `samples`/`depthBuffer` lines and the pinning
+  // in render(), which costs a second MSAA target but uses only the public API.
   const sceneBuffer = composer.renderTarget2;
   const quadBuffer = composer.renderTarget1;
   quadBuffer.samples = 0;
@@ -71,8 +80,10 @@ export function createPost(
 
   let bloom: UnrealBloomPass | null = null;
   if (opts.bloom) {
-    // Threshold is in linear HDR: only emissive panels, lamps and their hottest speculars pass.
-    bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.16, 0.4, 1.0);
+    bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD);
+    // The composer resizes every pass to the full frame; scale here so the bloom chain is allocated once.
+    const fullSize = bloom.setSize.bind(bloom);
+    bloom.setSize = (w: number, h: number): void => fullSize(w * BLOOM_SCALE, h * BLOOM_SCALE);
     composer.addPass(bloom);
   }
 
@@ -99,16 +110,14 @@ export function createPost(
     },
     setSize(width, height, pixelRatio) {
       if (opts.msaa) {
-        // Hi-DPI frames are already dense: 2 samples are enough there.
-        const samples = pixelRatio >= 1.5 ? 2 : 4;
+        // Hi-DPI frames are already dense, and phones cannot afford more: 2 samples there, 4 at low DPR on desktop.
+        const samples = opts.mobile || pixelRatio >= 1.5 ? 2 : 4;
         if (sceneBuffer.samples !== samples) {
           sceneBuffer.samples = samples;
           sceneBuffer.dispose();
         }
       }
-      composer.setPixelRatio(pixelRatio);
-      composer.setSize(width, height);
-      if (bloom) bloom.setSize(width * pixelRatio * BLOOM_SCALE, height * pixelRatio * BLOOM_SCALE);
+      composer.setSize(Math.round(width * pixelRatio), Math.round(height * pixelRatio));
     },
     dispose() {
       renderPass.dispose();

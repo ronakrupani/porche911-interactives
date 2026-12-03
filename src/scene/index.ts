@@ -6,6 +6,26 @@ import { BACKGROUND, PANELS, createStudio } from './studio';
 import { createFloor } from './floor';
 import { createPost } from './post';
 
+interface SceneStats {
+  fps: number;
+  ms: number;
+  pixelRatio: number;
+  scale: number;
+  refreshMs: number;
+  calls: number;
+  triangles: number;
+  width: number;
+  height: number;
+}
+
+declare global {
+  interface Window {
+    /** Debug only, behind `?perf`. */
+    __sceneStats?: SceneStats;
+    __scene?: SceneContext;
+  }
+}
+
 /**
  * Quality switches. Query flags, for debugging and measuring:
  *   ?nomirror  cheap floor   ?nobloom  no bloom   ?noshadow  no shadow map
@@ -16,29 +36,49 @@ const Q = {
   mirror: !isMobile && !query.has('nomirror'),
   bloom: !isMobile && !query.has('nobloom'),
   shadows: !isMobile && !query.has('noshadow'),
-  msaa: !isMobile && !query.has('nomsaa'),
+  msaa: !query.has('nomsaa'),
   adaptive: !query.has('noscale'),
   perf: query.has('perf'),
 };
+
+/** Contract rev 2: layer 1 = "not in the mirror". The main camera sees it, the mirror camera does not. */
+const LAYER_NO_MIRROR = 1;
 
 const MAX_PIXEL_RATIO = isMobile ? 1.5 : 2;
 /** Cap on drawing-buffer pixels, so big or hi-DPI windows do not blow the fill-rate budget. */
 const MAX_PIXELS = isMobile ? 1.6e6 : 4.1e6;
 const MIN_PIXEL_RATIO = 0.5;
-/** Mirror target size relative to the drawing buffer. */
+/** Mirror target size relative to the drawing buffer, but never below one CSS pixel (see applySize()). */
 const MIRROR_SCALE = 0.5;
-/** The shadow map is static apart from wheel spin: refresh it every N frames instead of every frame. */
+/**
+ * The mirror pass re-draws the whole car, so it runs every 2nd frame. The floor keeps projecting the last
+ * reflection with the matrix it was rendered with, so it stays locked to the world between updates.
+ */
+const MIRROR_INTERVAL = 2;
+/** The shadow map is static apart from wheel spin: refresh it every N frames (on a frame without a mirror pass). */
 const SHADOW_INTERVAL = 20;
-/** Camera pulls back to ~15 m (portrait finale) and ~9 m up: fog must start well beyond the car from there. */
+/** Camera pulls back to ~19 m (portrait finale) and ~9 m up: fog must start well beyond the car from there. */
 const FOG_NEAR = 26;
 const FOG_FAR = 80;
+/** Phones: ignore height-only resizes below this fraction (URL bar showing/hiding while scrolling). */
+const MOBILE_HEIGHT_SLACK = 0.15;
 
-/** Adaptive resolution: if more than SLOW_LIMIT of WINDOW frames miss ~52 fps, drop the scale one step. */
+/**
+ * Adaptive resolution. "Slow" is relative to the display's measured frame interval, not to 60 Hz.
+ * More than SLOW_LIMIT slow frames in a WINDOW: one step down. CLEAN_WINDOWS clean windows in a row: one step up;
+ * if that step up fails, the wait before the next attempt is multiplied by 4.
+ */
+const CAL_FRAMES = 60;
 const WINDOW = 90;
 const SLOW_LIMIT = 60;
-const SLOW_FRAME = 0.0192;
+const CLEAN_LIMIT = 4;
+const SLOW_FACTOR = 1.2;
 const SCALE_STEP = 0.85;
 const MIN_SCALE = 0.6;
+const CLEAN_WINDOWS = 4;
+/** A measured interval above this is either a capped browser (30 fps low-power) or an overloaded GPU: probe it. */
+const SUSPECT_INTERVAL = 0.022;
+const PROBE_SCALE = 0.7;
 
 export function initScene(): SceneContext {
   const canvas = document.querySelector<HTMLCanvasElement>('#stage')!;
@@ -55,41 +95,72 @@ export function initScene(): SceneContext {
   renderer.shadowMap.enabled = Q.shadows;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
+  renderer.info.autoReset = !Q.perf;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(BACKGROUND);
   scene.fog = new THREE.Fog(BACKGROUND, FOG_NEAR, FOG_FAR);
 
+  // The camera rig owns fov, transform and view offset (camera.setViewOffset). Scene only keeps `aspect` current
+  // and never clears the view offset; the mirror copies camera.projectionMatrix as-is.
   const camera = new THREE.PerspectiveCamera(35, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 200);
   camera.position.set(4.6, 1.5, 6.4);
   camera.lookAt(0, 0.55, 0);
+  camera.layers.enable(LAYER_NO_MIRROR);
 
   const studio = createStudio(scene, renderer, { shadows: Q.shadows, shadowMapSize: 1024 });
   const floor = createFloor(scene, { mirror: Q.mirror, fogNear: FOG_NEAR, fogFar: FOG_FAR });
-  if (studio.shadowCatcher) floor.hideInMirror.push(studio.shadowCatcher);
-  const post = createPost(renderer, scene, camera, { bloom: Q.bloom, msaa: Q.msaa });
+  if (studio.shadowCatcher) studio.shadowCatcher.layers.set(LAYER_NO_MIRROR);
+  const post = createPost(renderer, scene, camera, { bloom: Q.bloom, msaa: Q.msaa, mobile: isMobile });
 
-  const stats = { fps: 0, ms: 0, pixelRatio: 1, scale: 1, calls: 0, triangles: 0, width: 0, height: 0 };
-  if (Q.perf) (window as unknown as { __sceneStats: typeof stats }).__sceneStats = stats;
+  const stats: SceneStats = {
+    fps: 0,
+    ms: 0,
+    pixelRatio: 1,
+    scale: 1,
+    refreshMs: 0,
+    calls: 0,
+    triangles: 0,
+    width: 0,
+    height: 0,
+  };
+  if (Q.perf) window.__sceneStats = stats;
 
   // ---- size -------------------------------------------------------------------------------------
   let needsResize = true;
   let lastDpr = 0;
   let scale = 1;
+  let appliedW = 0;
+  let appliedH = 0;
+  let appliedPr = 0;
+  let mirrorDirty = true;
 
   const applySize = (): void => {
     needsResize = false;
     const w = Math.max(1, window.innerWidth);
-    const h = Math.max(1, window.innerHeight);
+    let h = Math.max(1, window.innerHeight);
+    // Phones fire resize as the URL bar slides while scrolling. Keep the taller size: the canvas is fixed to the
+    // top, so the extra rows sit under the bar instead of forcing every render target to be reallocated.
+    if (isMobile && w === appliedW && Math.abs(h - appliedH) < appliedH * MOBILE_HEIGHT_SLACK) {
+      h = Math.max(h, appliedH);
+    }
     lastDpr = window.devicePixelRatio || 1;
     const budget = Math.sqrt(MAX_PIXELS / (w * h));
     const pr = Math.max(MIN_PIXEL_RATIO, Math.min(lastDpr, MAX_PIXEL_RATIO, budget) * scale);
+    if (w === appliedW && h === appliedH && pr === appliedPr) return;
+    appliedW = w;
+    appliedH = h;
+    appliedPr = pr;
+
     renderer.setPixelRatio(pr);
     renderer.setSize(w, h, true);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     post.setSize(w, h, pr);
-    floor.setSize(w * pr * MIRROR_SCALE, h * pr * MIRROR_SCALE);
+    // Half the buffer on hi-DPI, but never coarser than one CSS pixel: at DPR 1 the mirror is full resolution.
+    const mirrorScale = Math.max(MIRROR_SCALE, Math.min(1, 1 / pr));
+    floor.setSize(w * pr * mirrorScale, h * pr * mirrorScale, pr < 1.5 ? 2 : 0);
+    mirrorDirty = true;
     stats.pixelRatio = pr;
     stats.scale = scale;
     stats.width = Math.round(w * pr);
@@ -102,14 +173,89 @@ export function initScene(): SceneContext {
   };
   window.addEventListener('resize', onResize);
 
+  // ---- adaptive resolution ----------------------------------------------------------------------
+  const calSamples = new Float32Array(CAL_FRAMES);
+  let calCount = 0;
+  /** Measured display frame interval in seconds; 0 until calibrated. */
+  let refresh = 0;
+  let probing = false;
+  let windowFrames = 0;
+  let slowFrames = 0;
+  let windowTime = 0;
+  let cleanWindows = 0;
+  let cleanNeeded = CLEAN_WINDOWS;
+  let lastStepWasUp = false;
+
+  const setScale = (next: number): void => {
+    scale = next;
+    needsResize = true;
+  };
+
+  const resetWindow = (): void => {
+    windowFrames = 0;
+    slowFrames = 0;
+    windowTime = 0;
+  };
+
+  const adapt = (raw: number): void => {
+    if (refresh === 0) {
+      // Calibrate: lower quartile of the first CAL_FRAMES intervals is the display's frame interval.
+      calSamples[calCount++] = raw;
+      if (calCount < CAL_FRAMES) return;
+      calSamples.sort();
+      refresh = Math.min(1 / 24, Math.max(1 / 240, calSamples[CAL_FRAMES >> 2]));
+      stats.refreshMs = refresh * 1000;
+      calCount = 0;
+      resetWindow();
+      if (refresh > SUSPECT_INTERVAL) {
+        // 30-45 fps from the start: capped browser or overloaded GPU? Render one window much cheaper and compare.
+        probing = true;
+        setScale(PROBE_SCALE);
+      }
+      return;
+    }
+
+    windowFrames++;
+    windowTime += raw;
+    if (raw > refresh * SLOW_FACTOR) slowFrames++;
+    if (windowFrames < WINDOW) return;
+
+    if (probing) {
+      probing = false;
+      const avg = windowTime / windowFrames;
+      if (avg < refresh * 0.8) {
+        // Cheaper frames came faster: the GPU was the limit. Keep the lower scale and aim for 60 Hz or better.
+        refresh = Math.min(avg, 1 / 60);
+        stats.refreshMs = refresh * 1000;
+      } else {
+        setScale(1); // capped display: lowering resolution buys nothing
+      }
+    } else if (slowFrames > SLOW_LIMIT) {
+      if (scale > MIN_SCALE) {
+        setScale(Math.max(MIN_SCALE, scale * SCALE_STEP));
+        if (lastStepWasUp) cleanNeeded = Math.min(256, cleanNeeded * 4);
+      }
+      lastStepWasUp = false;
+      cleanWindows = 0;
+    } else if (slowFrames <= CLEAN_LIMIT) {
+      lastStepWasUp = false;
+      if (scale < 1 && ++cleanWindows >= cleanNeeded) {
+        setScale(Math.min(1, scale / SCALE_STEP));
+        lastStepWasUp = true;
+        cleanWindows = 0;
+      }
+    } else {
+      cleanWindows = 0;
+    }
+    resetWindow();
+  };
+
   // ---- loop -------------------------------------------------------------------------------------
   let running = false;
   let rafId = 0;
   let last = -1;
   let elapsed = 0;
   let frameCount = 0;
-  let windowFrames = 0;
-  let slowFrames = 0;
   let disposed = false;
 
   const overheadPanel = PANELS.overhead.emissive;
@@ -136,26 +282,19 @@ export function initScene(): SceneContext {
       lv[2].value * sidePanel,
       lv[3].value * rimPanel,
     );
-    if (Q.shadows && frameCount % SHADOW_INTERVAL === 0) renderer.shadowMap.needsUpdate = true;
-    frameCount++;
 
     if (Q.perf) renderer.info.reset();
-    floor.renderMirror(renderer, scene, camera);
+    if (mirrorDirty || frameCount % MIRROR_INTERVAL === 0) {
+      mirrorDirty = false;
+      floor.renderMirror(renderer, scene, camera);
+    } else if (Q.shadows && frameCount % SHADOW_INTERVAL === 1) {
+      renderer.shadowMap.needsUpdate = true;
+    }
+    frameCount++;
     post.render(dt);
 
-    // Adaptive resolution (downwards only). Hitches (dt > 0.1) and the first second are ignored.
-    if (Q.adaptive && raw < 0.1 && elapsed > 1) {
-      windowFrames++;
-      if (raw > SLOW_FRAME) slowFrames++;
-      if (windowFrames >= WINDOW) {
-        if (slowFrames > SLOW_LIMIT && scale > MIN_SCALE) {
-          scale = Math.max(MIN_SCALE, scale * SCALE_STEP);
-          needsResize = true;
-        }
-        windowFrames = 0;
-        slowFrames = 0;
-      }
-    }
+    // Hitches (dt > 0.1) and the first second (shader compiles, car upload) are ignored.
+    if (Q.adaptive && raw > 0 && raw < 0.1 && elapsed > 1) adapt(raw);
 
     if (Q.perf && raw > 0) {
       stats.ms += (raw * 1000 - stats.ms) * 0.05;
@@ -168,8 +307,7 @@ export function initScene(): SceneContext {
   const resume = (): void => {
     if (!running || rafId !== 0 || document.hidden) return;
     last = -1;
-    windowFrames = 0;
-    slowFrames = 0;
+    resetWindow();
     rafId = requestAnimationFrame(frame);
   };
   const pause = (): void => {
@@ -187,14 +325,14 @@ export function initScene(): SceneContext {
     pause();
   };
   const onContextRestored = (): void => {
-    needsResize = true;
+    // Render-target contents died with the context: re-bake the environment, redraw mirror and shadow map.
+    studio.rebuildEnvironment();
     renderer.shadowMap.needsUpdate = true;
+    mirrorDirty = true;
     resume();
   };
   canvas.addEventListener('webglcontextlost', onContextLost);
   canvas.addEventListener('webglcontextrestored', onContextRestored);
-
-  renderer.info.autoReset = !Q.perf;
 
   const ctx: SceneContext = {
     scene,
@@ -225,8 +363,12 @@ export function initScene(): SceneContext {
       scene.background = null;
       renderer.renderLists.dispose();
       renderer.dispose();
+      if (Q.perf) {
+        window.__sceneStats = undefined;
+        window.__scene = undefined;
+      }
     },
   };
-  if (Q.perf) (window as unknown as { __scene: SceneContext }).__scene = ctx;
+  if (Q.perf) window.__scene = ctx;
   return ctx;
 }

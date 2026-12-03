@@ -58,7 +58,7 @@ void main() {
   vec3 N = normalize(vec3(-slope.x * 0.35, 1.0, -slope.y * 0.35));
   float ndv = max(dot(N, V), 0.0);
   float fres = pow(1.0 - ndv, 3.0);
-  float reflectivity = mix(0.1, 0.6, fres);
+  float reflectivity = mix(0.08, 0.45, fres);
   float fade = 1.0 - smoothstep(7.0, 26.0, length(vWorldPos.xz));
 
   vec3 col = uBase * uStudioLevel;
@@ -102,14 +102,16 @@ void main() {
 export interface Floor {
   mesh: THREE.Mesh;
   uniforms: FloorUniforms;
-  /** Objects hidden while the mirror pass renders (the floor itself is always hidden). */
-  hideInMirror: THREE.Object3D[];
   /** Per-frame: studio on-ratio and the radiance of the overhead / left / right / rim panels. */
   setLevels(studio: number, overhead: number, left: number, right: number, rim: number): void;
-  /** Mirror pass. No-op on the non-mirror fallback. */
+  /**
+   * Mirror pass. No-op on the non-mirror fallback. Renders layer 0 only (contract rev 2: layer 1 is
+   * "not in the mirror"). May be called less often than once per frame: the floor keeps using the
+   * matrix of the last call, so a stale reflection stays locked to the world.
+   */
   renderMirror(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
-  /** Mirror target size in physical pixels. */
-  setSize(width: number, height: number): void;
+  /** Mirror target size in physical pixels, and its MSAA sample count. */
+  setSize(width: number, height: number, samples: number): void;
   dispose(): void;
 }
 
@@ -166,17 +168,16 @@ export function createFloor(scene: THREE.Scene, opts: { mirror: boolean; fogNear
 
   // Scratch for the mirror pass: nothing below allocates per frame.
   const virtualCamera = new THREE.PerspectiveCamera();
+  virtualCamera.layers.set(0);
   const camPos = new THREE.Vector3();
   const rot = new THREE.Matrix4();
   const fwd = new THREE.Vector3();
   const up = new THREE.Vector3();
   const lookTarget = new THREE.Vector3();
-  const hideInMirror: THREE.Object3D[] = [];
 
   return {
     mesh,
     uniforms: rippleUniforms,
-    hideInMirror,
     setLevels(studio, overhead, left, right, rim) {
       studioLevel.value = studio;
       panelLevel.set(overhead, left, right, rim);
@@ -205,23 +206,25 @@ export function createFloor(scene: THREE.Scene, opts: { mirror: boolean; fogNear
         .multiply(virtualCamera.matrixWorldInverse);
 
       mesh.visible = false;
-      for (let i = 0; i < hideInMirror.length; i++) hideInMirror[i].visible = false;
       const prevTarget = renderer.getRenderTarget();
       renderer.setRenderTarget(target);
       renderer.render(scene, virtualCamera);
       renderer.setRenderTarget(prevTarget);
       mesh.visible = true;
-      for (let i = 0; i < hideInMirror.length; i++) hideInMirror[i].visible = true;
     },
-    setSize(width, height) {
-      if (target) target.setSize(Math.max(2, Math.round(width)), Math.max(2, Math.round(height)));
+    setSize(width, height, samples) {
+      if (!target) return;
+      if (target.samples !== samples) {
+        target.samples = samples;
+        target.dispose();
+      }
+      target.setSize(Math.max(2, Math.round(width)), Math.max(2, Math.round(height)));
     },
     dispose() {
       scene.remove(mesh);
       mesh.geometry.dispose();
       material.dispose();
       if (target) target.dispose();
-      hideInMirror.length = 0;
     },
   };
 }

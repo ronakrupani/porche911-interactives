@@ -5,7 +5,7 @@ import type { StudioLight } from '../types';
 export const BACKGROUND = 0x050506;
 
 /** scene.environmentIntensity when every light is at its base intensity. Global trim for paint reflections. */
-const ENV_INTENSITY = 0.75;
+const ENV_INTENSITY = 0.5;
 
 /** Height the environment probe is captured at (roughly the car's waistline). */
 const PROBE_Y = 0.7;
@@ -15,7 +15,7 @@ interface PanelSpec {
   /** Width (local X) and height (local Y) in metres. */
   size: [number, number];
   position: [number, number, number];
-  /** Euler XYZ. An unrotated panel faces +Z. */
+  /** Euler, order YXZ (yaw, then tilt about the panel's own X; positive tilts it down). Unrotated faces +Z. */
   rotation: [number, number, number];
   color: number;
   /** HDR radiance of the visible panel (centre): drives bloom and the floor reflection. */
@@ -41,21 +41,21 @@ export const PANELS: Record<'overhead' | 'keyLeft' | 'keyRight' | 'rim' | 'fill'
   keyLeft: {
     name: 'key-left',
     size: [9, 1.6],
-    position: [-7, 2.2, 0],
-    rotation: [0, Math.PI / 2, 0],
+    position: [-7, 3.4, 0],
+    rotation: [0.25, Math.PI / 2, 0],
     color: 0xfff1e0,
     emissive: 1.7,
-    envRadiance: 3.6,
+    envRadiance: 3,
     visible: true,
   },
   keyRight: {
     name: 'key-right',
     size: [9, 1.6],
-    position: [7, 2.2, 0],
-    rotation: [0, -Math.PI / 2, 0],
+    position: [7, 3.4, 0],
+    rotation: [0.25, -Math.PI / 2, 0],
     color: 0xe4eeff,
     emissive: 1.7,
-    envRadiance: 3.6,
+    envRadiance: 3,
     visible: true,
   },
   rim: {
@@ -65,7 +65,7 @@ export const PANELS: Record<'overhead' | 'keyLeft' | 'keyRight' | 'rim' | 'fill'
     rotation: [0.2, 0, 0],
     color: 0xdfe8ff,
     emissive: 2,
-    envRadiance: 4,
+    envRadiance: 3,
     visible: true,
   },
   fill: {
@@ -90,6 +90,8 @@ export interface Studio {
   shadowCatcher?: THREE.Mesh;
   /** Call once per frame after tick(): ties panels, environment and shadow strength to the light intensities. */
   update(): void;
+  /** Re-bake the environment map (its contents are lost with the WebGL context). */
+  rebuildEnvironment(): void;
   dispose(): void;
 }
 
@@ -113,7 +115,7 @@ function bakeEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget
     mat.color.multiplyScalar(spec.envRadiance);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.fromArray(spec.position);
-    mesh.rotation.set(spec.rotation[0], spec.rotation[1], spec.rotation[2]);
+    mesh.rotation.set(spec.rotation[0], spec.rotation[1], spec.rotation[2], 'YXZ');
     root.add(mesh);
     disposables.push(geo, mat);
   }
@@ -172,7 +174,7 @@ function makePanel(spec: PanelSpec, level: { value: number }, mask: THREE.Textur
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(spec.size[0], spec.size[1]), mat);
   mesh.name = `panel:${spec.name}`;
   mesh.position.fromArray(spec.position);
-  mesh.rotation.set(spec.rotation[0], spec.rotation[1], spec.rotation[2]);
+  mesh.rotation.set(spec.rotation[0], spec.rotation[1], spec.rotation[2], 'YXZ');
   mesh.userData.baseEmissive = spec.emissive;
   return mesh;
 }
@@ -186,7 +188,7 @@ export function createStudio(
   group.name = 'studio';
   scene.add(group);
 
-  const envTarget = bakeEnvironment(renderer);
+  let envTarget = bakeEnvironment(renderer);
   scene.environment = envTarget.texture;
 
   const mask = makeSoftboxMask();
@@ -219,7 +221,7 @@ export function createStudio(
   };
 
   // Overhead: the one shadow caster.
-  const overhead = new THREE.DirectionalLight(0xffffff, 0.9);
+  const overhead = new THREE.DirectionalLight(0xffffff, 0.45);
   // Off-axis on purpose: a light straight above mirrors into a top-down camera and blows out roof and bonnet.
   overhead.position.set(2.6, 8, 2.2);
   overhead.target.position.set(0, 0, 0);
@@ -240,10 +242,10 @@ export function createStudio(
     overhead.shadow.radius = 5;
   }
   add(PANELS.overhead, overhead, 3);
-  add(PANELS.keyLeft, spot(PANELS.keyLeft, 1.4, 0.62, 0.7), 2);
-  add(PANELS.keyRight, spot(PANELS.keyRight, 1.4, 0.62, 0.7), 2);
-  add(PANELS.rim, spot(PANELS.rim, 2.6, 0.5, 0.9), 1.5);
-  add(PANELS.fill, new THREE.HemisphereLight(0x9aa6bd, 0x08080a, 0.15), 0.5);
+  add(PANELS.keyLeft, spot(PANELS.keyLeft, 0.5, 0.62, 0.7), 2);
+  add(PANELS.keyRight, spot(PANELS.keyRight, 0.5, 0.62, 0.7), 2);
+  add(PANELS.rim, spot(PANELS.rim, 0.5, 0.5, 0.9), 1.5);
+  add(PANELS.fill, new THREE.HemisphereLight(0x9aa6bd, 0x08080a, 0.08), 0.5);
 
   let envWeightSum = 0;
   for (const w of envWeights) envWeightSum += w;
@@ -280,6 +282,12 @@ export function createStudio(
       studio.level = level;
       scene.environmentIntensity = level * ENV_INTENSITY;
       if (shadowMat) shadowMat.opacity = SHADOW_OPACITY * Math.min(1, levels[0].value);
+    },
+    rebuildEnvironment() {
+      const old = envTarget;
+      envTarget = bakeEnvironment(renderer);
+      scene.environment = envTarget.texture;
+      old.dispose();
     },
     dispose() {
       scene.remove(group);
