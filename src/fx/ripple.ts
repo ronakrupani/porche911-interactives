@@ -9,10 +9,12 @@ export interface Ripple {
   dispose(): void;
 }
 
-const PULSE_AMP = 0.6;
+const PULSE_AMP = 0.4;
+/** The floor reads well at 0.3-0.5; 1 is very strong. */
+const MAX_AMP = 0.45;
 const DECAY = 1.6; // per second
 const ATTACK = 14; // per second
-const SCROLL_AMP = 0.14;
+const SCROLL_AMP = 0.08;
 
 /**
  * Drives the floor's three ripple uniforms and nothing else.
@@ -41,7 +43,7 @@ export function createRipple(u: FloorUniforms): Ripple {
       const target = Math.min(1, Math.abs(scrollState.velocity)) * SCROLL_AMP;
       scrollAmp += (target - scrollAmp) * Math.min(1, dt * 6);
       const amp = energy * PULSE_AMP * (1 - Math.exp(-ATTACK * t)) + scrollAmp;
-      u.uRippleAmp.value = amp > 1 ? 1 : amp;
+      u.uRippleAmp.value = amp > MAX_AMP ? MAX_AMP : amp;
     },
 
     setEnabled(on) {

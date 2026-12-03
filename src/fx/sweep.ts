@@ -149,7 +149,7 @@ export function createSweep(scene: THREE.Scene, car: CarHandle): Sweep {
       // Ease in-out along the car; fade in and out at the ends.
       const e = t * t * (3 - 2 * t);
       uniforms.uZ.value = zFrom + (zTo - zFrom) * e;
-      uniforms.uStrength.value = Math.min(1, 4 * t * (1 - t) * 1.6) * 0.85;
+      uniforms.uStrength.value = Math.min(1, 4 * t * (1 - t) * 1.6) * 0.45;
     },
 
     setEnabled(on) {

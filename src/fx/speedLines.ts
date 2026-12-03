@@ -13,7 +13,7 @@ const COUNT = isMobile ? 90 : 240;
 const TUNNEL = 18;
 const FLOW_SPEED = 26; // units per second at |velocity| = 1
 const MAX_STRETCH = 2.0;
-const MAX_OPACITY = 0.32;
+const MAX_OPACITY = 0.18;
 
 const VERT = /* glsl */ `
 attribute vec4 aSeed; // x, y in the tunnel cross-section, z phase 0..1, w rank 0..1

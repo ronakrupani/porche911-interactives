@@ -2,22 +2,13 @@ import type * as THREE from 'three';
 import gsap from 'gsap';
 import type { CarHandle, SceneContext } from '../types';
 
-/** A studio panel material and how to dim it. */
-interface PanelMat {
-  mat: THREE.Material & { emissiveIntensity?: number };
-  /** true: dim via emissiveIntensity. false: dim via opacity. */
-  emissive: boolean;
-  base: number;
-  transparent: boolean;
-}
-
 interface Lamp {
   mat: THREE.MeshStandardMaterial;
   base: number;
 }
 
 export interface Lighting {
-  /** Everything off: studio lights, panels, car lamps. */
+  /** Everything off: studio lights and car lamps. */
   setDark(): void;
   /** Final lit state, exact base values. Kills the intro if it is running. */
   setLit(): void;
@@ -30,8 +21,8 @@ export interface Lighting {
   dispose(): void;
 }
 
-const HEAD_PULSE = 0.6;
-const TAIL_PULSE = 0.3;
+const HEAD_PULSE = 0.35;
+const TAIL_PULSE = 0.15;
 
 function materialsOf(mesh: THREE.Mesh): THREE.Material[] {
   return Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -51,27 +42,13 @@ function collectLamps(meshes: THREE.Mesh[]): Lamp[] {
 }
 
 /**
- * Owns the on/off state of the studio lights, their panels and the car's lamps:
+ * Owns the on/off state of the studio lights and the car's lamps:
  * the intro sequence and the headlight pulse both go through here.
  */
 export function createLighting(ctx: SceneContext, car: CarHandle): Lighting {
   const lights = ctx.lights;
   // One tween target per studio light, 0 = off, 1 = baseIntensity.
   const levels: { v: number }[] = lights.map(() => ({ v: 1 }));
-  const panels: PanelMat[][] = lights.map((l) =>
-    l.panel
-      ? materialsOf(l.panel).map((m): PanelMat => {
-          const mat = m as PanelMat['mat'];
-          const emissive = typeof mat.emissiveIntensity === 'number';
-          return {
-            mat,
-            emissive,
-            base: emissive ? (mat.emissiveIntensity as number) : mat.opacity,
-            transparent: mat.transparent,
-          };
-        })
-      : [],
-  );
   const heads = collectLamps(car.headlights);
   const tails = collectLamps(car.taillights);
   /** level: 0 = off, 1 = base. pulse: extra on top, 0..1. */
@@ -80,21 +57,10 @@ export function createLighting(ctx: SceneContext, car: CarHandle): Lighting {
   let introTl: gsap.core.Timeline | null = null;
   let pulseTl: gsap.core.Timeline | null = null;
 
+  // Intensity only: the scene derives panels, environment, shadows and floor from it.
   function applyLights(): void {
     for (let i = 0; i < lights.length; i++) {
-      const v = levels[i].v;
-      lights[i].light.intensity = lights[i].baseIntensity * v;
-      const mats = panels[i];
-      for (let j = 0; j < mats.length; j++) {
-        const p = mats[j];
-        if (p.emissive) {
-          p.mat.emissiveIntensity = p.base * v;
-        } else {
-          // Non-emissive panel (e.g. MeshBasicMaterial): fade it out through opacity.
-          p.mat.transparent = v < 1 ? true : p.transparent;
-          p.mat.opacity = p.base * v;
-        }
-      }
+      lights[i].light.intensity = lights[i].baseIntensity * levels[i].v;
     }
   }
 

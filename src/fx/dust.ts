@@ -153,7 +153,7 @@ export function createDust(ctx: SceneContext): Dust {
     uTime: { value: 0 },
     uViewH: { value: ctx.renderer.domElement.height },
     uSize: { value: 0.022 },
-    uOpacity: { value: 0.55 },
+    uOpacity: { value: 0.4 },
     uColor: { value: new THREE.Color(1.0, 0.95, 0.86) },
     uBeamPos: { value: beamPos },
     uBeamDir: { value: beamDir },
