@@ -7,6 +7,21 @@ export const BACKGROUND = 0x050506;
 /** scene.environmentIntensity when every light is at its base intensity. Global trim for paint reflections. */
 const ENV_INTENSITY = 0.5;
 
+/**
+ * Contract rev 4: a warm, tungsten-leaning studio. These are the look of a 3600-4000 K source on a display
+ * balanced a little cooler than the lamps (a full 3800 K blackbody in sRGB is orange and turns silver paint
+ * yellow). The rim stays cool for contrast; room and floor stay neutral so blacks do not tint.
+ */
+const WARM_WHITE = 0xffead2;
+const WARM_KEY = 0xffe2c0;
+
+const scratchColor = new THREE.Color();
+/** Gain that gives back half of the luminance a tint costs, so warming the lights does not dim the frame. */
+function tintGain(hex: number): number {
+  const c = scratchColor.set(hex);
+  return 1 / Math.sqrt(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
+}
+
 /** Height the environment probe is captured at (roughly the car's waistline). */
 const PROBE_Y = 0.7;
 
@@ -33,7 +48,7 @@ export const PANELS: Record<'overhead' | 'keyLeft' | 'keyRight' | 'rim' | 'fill'
     size: [3.2, 10],
     position: [0, 5.2, 0],
     rotation: [Math.PI / 2, 0, 0],
-    color: 0xffffff,
+    color: WARM_WHITE,
     emissive: 2.2,
     envRadiance: 2.4,
     visible: true,
@@ -43,7 +58,7 @@ export const PANELS: Record<'overhead' | 'keyLeft' | 'keyRight' | 'rim' | 'fill'
     size: [9, 1.2],
     position: [-7.5, 4.5, 0],
     rotation: [0.4, Math.PI / 2, 0],
-    color: 0xfff1e0,
+    color: WARM_KEY,
     emissive: 1.5,
     envRadiance: 3,
     visible: true,
@@ -53,7 +68,7 @@ export const PANELS: Record<'overhead' | 'keyLeft' | 'keyRight' | 'rim' | 'fill'
     size: [9, 1.2],
     position: [7.5, 4.5, 0],
     rotation: [0.4, -Math.PI / 2, 0],
-    color: 0xe4eeff,
+    color: WARM_WHITE,
     emissive: 1.5,
     envRadiance: 3,
     visible: true,
@@ -73,7 +88,7 @@ export const PANELS: Record<'overhead' | 'keyLeft' | 'keyRight' | 'rim' | 'fill'
     size: [9, 3],
     position: [0, 3.2, 11],
     rotation: [0, Math.PI, 0],
-    color: 0xaab4c8,
+    color: 0xc2b6a8,
     emissive: 0.5,
     envRadiance: 0.5,
     visible: false,
@@ -112,7 +127,7 @@ function bakeEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget
   for (const spec of Object.values(PANELS)) {
     const geo = new THREE.PlaneGeometry(spec.size[0], spec.size[1]);
     const mat = new THREE.MeshBasicMaterial({ color: spec.color, side: THREE.DoubleSide });
-    mat.color.multiplyScalar(spec.envRadiance);
+    mat.color.multiplyScalar(spec.envRadiance * tintGain(spec.color));
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.fromArray(spec.position);
     mesh.rotation.set(spec.rotation[0], spec.rotation[1], spec.rotation[2], 'YXZ');
@@ -157,7 +172,7 @@ function makePanel(spec: PanelSpec, level: { value: number }, mask: THREE.Textur
     color: 0x000000,
     emissive: spec.color,
     emissiveMap: mask,
-    emissiveIntensity: spec.emissive,
+    emissiveIntensity: spec.emissive * tintGain(spec.color),
     roughness: 1,
     metalness: 0,
     envMapIntensity: 0,
@@ -175,7 +190,7 @@ function makePanel(spec: PanelSpec, level: { value: number }, mask: THREE.Textur
   mesh.name = `panel:${spec.name}`;
   mesh.position.fromArray(spec.position);
   mesh.rotation.set(spec.rotation[0], spec.rotation[1], spec.rotation[2], 'YXZ');
-  mesh.userData.baseEmissive = spec.emissive;
+  mesh.userData.baseEmissive = mat.emissiveIntensity;
   return mesh;
 }
 
@@ -221,7 +236,7 @@ export function createStudio(
   };
 
   // Overhead: the one shadow caster.
-  const overhead = new THREE.DirectionalLight(0xffffff, 0.45);
+  const overhead = new THREE.DirectionalLight(WARM_WHITE, 0.45);
   // Off-axis on purpose: a light straight above mirrors into a top-down camera and blows out roof and bonnet.
   overhead.position.set(2.6, 8, 2.2);
   overhead.target.position.set(0, 0, 0);
@@ -245,7 +260,7 @@ export function createStudio(
   add(PANELS.keyLeft, spot(PANELS.keyLeft, 0.5, 0.62, 0.7), 2);
   add(PANELS.keyRight, spot(PANELS.keyRight, 0.5, 0.62, 0.7), 2);
   add(PANELS.rim, spot(PANELS.rim, 0.5, 0.5, 0.9), 1.5);
-  add(PANELS.fill, new THREE.HemisphereLight(0x9aa6bd, 0x08080a, 0.08), 0.5);
+  add(PANELS.fill, new THREE.HemisphereLight(0xb4aca2, 0x08080a, 0.08), 0.5);
 
   let envWeightSum = 0;
   for (const w of envWeights) envWeightSum += w;

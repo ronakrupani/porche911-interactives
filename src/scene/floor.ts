@@ -33,6 +33,7 @@ uniform vec4 uPanelC; // rim: z, centre y, half width (x), half height
 uniform vec3 uColRim;
 uniform vec3 uColLeft;
 uniform vec3 uColRight;
+uniform vec3 uColOverhead;
 
 varying vec4 vMirrorCoord;
 varying vec3 vWorldPos;
@@ -78,7 +79,7 @@ void main() {
   vec3 glow = vec3(0.0);
   float tA = uPanelA.z / max(R.y, 1e-3);
   vec3 pA = vWorldPos + R * tA;
-  glow += vec3(uPanelLevel.x) * softBox(pA.xz, uPanelA.xy, 0.5);
+  glow += uColOverhead * uPanelLevel.x * softBox(pA.xz, uPanelA.xy, 0.5);
   float tL = (-uPanelB.x - vWorldPos.x) / min(R.x, -1e-3);
   vec3 pL = vWorldPos + R * tL;
   glow += uColLeft * uPanelLevel.y * softBox(vec2(pL.z, pL.y - uPanelB.y), vec2(uPanelB.z, uPanelBHalfH), 0.35) * step(R.x, 0.0);
@@ -154,6 +155,7 @@ export function createFloor(scene: THREE.Scene, opts: { mirror: boolean; fogNear
       uPanelBHalfH: { value: s.size[1] / 2 },
       uPanelC: { value: new THREE.Vector4(r.position[2], r.position[1], r.size[0] / 2, r.size[1] / 2) },
       uColRim: { value: new THREE.Color(r.color) },
+      uColOverhead: { value: new THREE.Color(o.color) },
       uColLeft: { value: new THREE.Color(PANELS.keyLeft.color) },
       uColRight: { value: new THREE.Color(PANELS.keyRight.color) },
     },
