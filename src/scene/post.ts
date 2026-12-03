@@ -14,6 +14,7 @@ const FinalShader = {
     tDiffuse: { value: null as THREE.Texture | null },
     uAberration: { value: 0 },
     uVignette: { value: 0.55 },
+    uExposure: { value: 1 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -26,6 +27,7 @@ const FinalShader = {
     uniform sampler2D tDiffuse;
     uniform float uAberration;
     uniform float uVignette;
+    uniform float uExposure;
     varying vec2 vUv;
     void main() {
       vec2 c = vUv - 0.5;
@@ -33,6 +35,16 @@ const FinalShader = {
       vec2 off = c * r2 * uAberration;
       vec4 mid = texture2D(tDiffuse, vUv);
       vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, mid.g, texture2D(tDiffuse, vUv - off).b);
+      // Hue-preserving highlight roll-off ahead of ACES. Saturated lights (taillights) are capped near 1.0 so
+      // they stay red instead of skewing to pale orange; neutral lights keep most of their headroom.
+      float hi = max(col.r, max(col.g, col.b));
+      float lo = min(col.r, min(col.g, col.b));
+      float sat = (hi - lo) / max(hi, 1e-4);
+      // The saturated cap is in display terms, so it is divided by the exposure the OutputPass applies.
+      float knee = mix(0.8, 0.5 / uExposure, sat);
+      float cap = mix(1.8, 0.85 / uExposure, sat);
+      float rolled = hi < knee ? hi : knee + (cap - knee) * (1.0 - exp(-(hi - knee) / (cap - knee)));
+      col *= rolled / max(hi, 1e-4);
       col *= 1.0 - uVignette * smoothstep(0.25, 0.9, length(c));
       gl_FragColor = vec4(col, mid.a);
     }
@@ -43,6 +55,12 @@ const ABERRATION_REST = 0.004;
 const ABERRATION_SPEED = 0.03;
 /** Bloom chain runs at this fraction of the frame (the pass halves it again internally). */
 const BLOOM_SCALE = 0.5;
+const BLOOM_SCALE_MOBILE = 0.25;
+/**
+ * Bloom input is clamped to this radiance. A punctual light mirrored in the clearcoat is a few pixels at
+ * several hundred; unclamped, that becomes a flare the size of the roof.
+ */
+const BLOOM_INPUT_CLAMP = 3;
 /** Threshold is in linear HDR and sits above the brightest paint reflection: only softboxes and lamps pass. */
 const BLOOM_THRESHOLD = 1.25;
 const BLOOM_STRENGTH = 0.14;
@@ -83,7 +101,16 @@ export function createPost(
     bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD);
     // The composer resizes every pass to the full frame; scale here so the bloom chain is allocated once.
     const fullSize = bloom.setSize.bind(bloom);
-    bloom.setSize = (w: number, h: number): void => fullSize(w * BLOOM_SCALE, h * BLOOM_SCALE);
+    const bloomScale = opts.mobile ? BLOOM_SCALE_MOBILE : BLOOM_SCALE;
+    bloom.setSize = (w: number, h: number): void => fullSize(w * bloomScale, h * bloomScale);
+    // Patches three's LuminosityHighPassShader (r187). If the line is ever renamed the replace is a no-op
+    // and bloom simply runs unclamped.
+    const highPass = bloom.materialHighPassFilter;
+    highPass.fragmentShader = highPass.fragmentShader.replace(
+      'float v = luminance( texel.xyz );',
+      `texel.rgb = min( texel.rgb, vec3( ${BLOOM_INPUT_CLAMP.toFixed(1)} ) );\n\t\t\tfloat v = luminance( texel.xyz );`,
+    );
+    highPass.needsUpdate = true;
     composer.addPass(bloom);
   }
 
@@ -94,6 +121,7 @@ export function createPost(
 
   const aberration = finalPass.uniforms.uAberration as { value: number };
   aberration.value = ABERRATION_REST;
+  const exposure = finalPass.uniforms.uExposure as { value: number };
   let speed = 0;
 
   return {
@@ -103,6 +131,7 @@ export function createPost(
         speed += (v - speed) * (1 - Math.exp(-dt * 7));
         aberration.value = ABERRATION_REST + speed * ABERRATION_SPEED;
       }
+      exposure.value = renderer.toneMappingExposure;
       // Pin the buffer roles so the scene always lands in the MSAA target, whatever the swap parity.
       composer.readBuffer = sceneBuffer;
       composer.writeBuffer = quadBuffer;
