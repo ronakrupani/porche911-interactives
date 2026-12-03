@@ -1,0 +1,61 @@
+import type { FloorUniforms } from '../types';
+import { scrollState } from '../shared/scroll';
+
+export interface Ripple {
+  /** Fire a pulse centred on world (x, z). */
+  pulse(x: number, z: number): void;
+  update(dt: number): void;
+  setEnabled(on: boolean): void;
+  dispose(): void;
+}
+
+const PULSE_AMP = 0.6;
+const DECAY = 1.6; // per second
+const ATTACK = 14; // per second
+const SCROLL_AMP = 0.14;
+
+/**
+ * Drives the floor's three ripple uniforms and nothing else.
+ * uRippleTime is seconds since the last pulse (it restarts on each one and keeps running).
+ */
+export function createRipple(u: FloorUniforms): Ripple {
+  let enabled = true;
+  let energy = 0;
+  let scrollAmp = 0;
+
+  return {
+    pulse(x, z) {
+      if (!enabled) return;
+      energy = 1;
+      u.uRippleTime.value = 0;
+      u.uRippleOrigin.value.set(x, z);
+    },
+
+    update(dt) {
+      if (!enabled) return;
+      const t = u.uRippleTime.value + dt;
+      u.uRippleTime.value = t;
+      energy *= Math.exp(-DECAY * dt);
+      if (energy < 0.001) energy = 0;
+      // Smooth the scroll contribution so it never steps.
+      const target = Math.min(1, Math.abs(scrollState.velocity)) * SCROLL_AMP;
+      scrollAmp += (target - scrollAmp) * Math.min(1, dt * 6);
+      const amp = energy * PULSE_AMP * (1 - Math.exp(-ATTACK * t)) + scrollAmp;
+      u.uRippleAmp.value = amp > 1 ? 1 : amp;
+    },
+
+    setEnabled(on) {
+      enabled = on;
+      if (!on) {
+        energy = 0;
+        scrollAmp = 0;
+        u.uRippleAmp.value = 0;
+      }
+    },
+
+    dispose() {
+      energy = 0;
+      u.uRippleAmp.value = 0;
+    },
+  };
+}
