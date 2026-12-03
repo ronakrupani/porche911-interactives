@@ -137,25 +137,49 @@
       <section class="shot" id="shot-finale" data-shot="5">
         <div class="shot__pin">
           <div class="shot__copy">
-            <p class="label"><span class="label__no">05</span>Finish</p>
-            <h2 class="title" data-split>Make it yours</h2>
-            <div class="paint">
-              <div class="paint__swatches" role="group" aria-label="Paint colour" data-swatches>
-                <button type="button" class="swatch" data-color="#b9bdc2" data-name="Studio Silver" aria-label="Studio Silver" aria-pressed="true" style="--swatch: #b9bdc2"></button>
-                <button type="button" class="swatch" data-color="#a8121c" data-name="Ember Red" aria-label="Ember Red" aria-pressed="false" style="--swatch: #a8121c"></button>
-                <button type="button" class="swatch" data-color="#111d3c" data-name="Deep Ink" aria-label="Deep Ink" aria-pressed="false" style="--swatch: #111d3c"></button>
-                <button type="button" class="swatch" data-color="#1f3a2d" data-name="Forest Dusk" aria-label="Forest Dusk" aria-pressed="false" style="--swatch: #1f3a2d"></button>
-                <button type="button" class="swatch" data-color="#dba11c" data-name="Saffron" aria-label="Saffron" aria-pressed="false" style="--swatch: #dba11c"></button>
-              </div>
-              <p class="paint__name"><span class="label">Paint</span><span data-paint-name aria-live="polite">Studio Silver</span></p>
+            <p class="label"><span class="label__no">05</span>Ignition</p>
+            <h2 class="title" data-split>Now let it speak</h2>
+            <div class="rev">
+              <button type="button" class="rev__btn" id="rev-control" aria-pressed="false" aria-label="Hold to rev the engine">
+                <span class="rev__glow" aria-hidden="true"></span>
+                <svg class="dial rev__dial" viewBox="6 6 188 152" aria-hidden="true" focusable="false">
+                  <path class="dial__arc" d="M27.25 142 A84 84 0 1 1 172.75 142" />
+                  <path class="dial__redline" d="M181.89 118.7 A84 84 0 0 1 172.75 142" />
+                  <g class="dial__ticks" data-rev-ticks></g>
+                  <g class="dial__needle" data-rev-needle>
+                    <line x1="100" y1="112" x2="100" y2="30" />
+                  </g>
+                  <circle class="dial__hub" cx="100" cy="100" r="5" />
+                </svg>
+                <span class="rev__readout" aria-hidden="true" data-rev-readout>
+                  <span class="rev__rpm" data-rev-rpm>900</span><span class="rev__unit">rpm</span>
+                </span>
+              </button>
+              <p class="rev__prompt">
+                <span class="label rev__state" data-rev-prompt>Hold to rev</span>
+                <span class="rev__hint">Press and hold the dial, or hold Space. Better with the sound on.</span>
+              </p>
             </div>
-            <p class="lede">Some shapes are finished. This one just keeps getting better at being itself.</p>
+            <p class="lede">Some shapes are finished. This one still has something to say.</p>
           </div>
         </div>
       </section>
     </main>
 
     <footer id="credits"></footer>
+
+    <div class="rev-vignette" aria-hidden="true" data-rev-vignette></div>
+
+    <aside id="paint-dock" class="dock" aria-label="Paint">
+      <p class="dock__name" data-paint-name aria-live="polite">Studio Silver</p>
+      <div class="dock__swatches" role="group" aria-label="Paint colour" data-swatches>
+        <button type="button" class="swatch" data-color="#b9bdc2" data-name="Studio Silver" aria-label="Studio Silver" aria-pressed="true" style="--swatch: #b9bdc2"></button>
+        <button type="button" class="swatch" data-color="#a8121c" data-name="Ember Red" aria-label="Ember Red" aria-pressed="false" style="--swatch: #a8121c"></button>
+        <button type="button" class="swatch" data-color="#111d3c" data-name="Deep Ink" aria-label="Deep Ink" aria-pressed="false" style="--swatch: #111d3c"></button>
+        <button type="button" class="swatch" data-color="#1f3a2d" data-name="Forest Dusk" aria-label="Forest Dusk" aria-pressed="false" style="--swatch: #1f3a2d"></button>
+        <button type="button" class="swatch" data-color="#dba11c" data-name="Saffron" aria-label="Saffron" aria-pressed="false" style="--swatch: #dba11c"></button>
+      </div>
+    </aside>
 
     <div class="cursor" aria-hidden="true">
       <div class="cursor__ring" data-cursor-ring><i></i></div>
