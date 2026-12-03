@@ -1,0 +1,7 @@
+node_modules
+dist
+.vite-cache
+.worktrees
+.reports
+.DS_Store
+*.local
